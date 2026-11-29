@@ -2277,9 +2277,16 @@ export default function VerificationWizard() {
   }, [stepIndex, returnTo, visibleSteps]);
 
   const handleSubmitSuccess = () => {
-    Alert.alert('Saved on this device', 'Verification will be submitted for approval when sync succeeds.', [
-      { text: 'OK', onPress: () => router.back() },
-    ]);
+    const siteNotice = !unitId && !siteId && profile
+      ? ' If this farm has no sites yet, a Main Site will be created after sync succeeds.'
+      : '';
+    Alert.alert(
+      'Saved on this device',
+      `Verification will be submitted for approval when sync succeeds.${siteNotice}`,
+      [
+        { text: 'OK', onPress: () => router.back() },
+      ]
+    );
   };
 
   const handleFinalApprove = async () => {
