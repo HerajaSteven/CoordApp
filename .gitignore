@@ -8,5 +8,5 @@ android-builds/
 *.apk
 *.aab
 .gitignore
-config.bat
 node_modules
+config.bat
