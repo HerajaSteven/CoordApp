@@ -80,10 +80,14 @@ interface Pin {
  * URL: everything but the tiles has to work with no network of its own,
  * and a page fetched from somewhere would be one more thing to be offline.
  *
- * Everything interpolated goes through JSON.stringify — a farm named with
- * an apostrophe would otherwise close the string it sits in and take the
- * rest of the script with it.
+ * Data reaches the script through inScript(), which also escapes "<" so a
+ * farm name containing "</script>" can't end the script block. Popups are
+ * built from text nodes, so names are never parsed as HTML.
  */
+function inScript(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c');
+}
+
 function leafletPage(
   pins: Pin[],
   me: { lat: number; lng: number } | null,
@@ -97,8 +101,10 @@ function leafletPage(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <style>
     html, body, #map { margin: 0; padding: 0; height: 100%; width: 100%; background: #F5F7FA; }
     .leaflet-container { font-family: system-ui, sans-serif; }
@@ -107,15 +113,25 @@ function leafletPage(
 <body>
   <div id="map"></div>
   <script>
-    var pins = ${JSON.stringify(pins)};
-    var me = ${JSON.stringify(me)};
+    var pins = ${inScript(pins)};
+    var me = ${inScript(me)};
 
-    var map = L.map('map').setView([${centre.lat}, ${centre.lng}], 12);
+    var map = L.map('map').setView([${Number(centre.lat)}, ${Number(centre.lng)}], 12);
 
-    L.tileLayer(${JSON.stringify(tileUrl)}, {
-      attribution: ${JSON.stringify(attribution)},
+    L.tileLayer(${inScript(tileUrl)}, {
+      attribution: ${inScript(attribution)},
       maxZoom: 19
     }).addTo(map);
+
+    function popup(title, subtitle) {
+      var el = document.createElement('div');
+      var strong = document.createElement('strong');
+      strong.textContent = title == null ? '' : String(title);
+      el.appendChild(strong);
+      el.appendChild(document.createElement('br'));
+      el.appendChild(document.createTextNode(subtitle == null ? '' : String(subtitle)));
+      return el;
+    }
 
     var bounds = [];
 
@@ -128,7 +144,7 @@ function leafletPage(
         fillOpacity: 1
       })
         .addTo(map)
-        .bindPopup('<strong>' + pin.title + '</strong><br/>' + pin.subtitle);
+        .bindPopup(popup(pin.title, pin.subtitle));
 
       bounds.push([pin.lat, pin.lng]);
     });
@@ -248,7 +264,11 @@ export default function FarmMapScreen() {
       {canDraw && tiles ? (
         <View style={{ height: 320 }}>
           <WebView
-            originWhitelist={['*']}
+            originWhitelist={['about:*']}
+            /* The page is local HTML; tiles load as images. Any navigation
+               away from it (a tapped link) is refused. */
+            onShouldStartLoadWithRequest={(req) => req.url.startsWith('about:')}
+            setSupportMultipleWindows={false}
             source={{ html: leafletPage(pins, currentLocation, tiles.tileUrl, tiles.attribution) }}
             style={{ flex: 1, backgroundColor: '#F5F7FA' }}
             javaScriptEnabled

@@ -6,6 +6,10 @@ on:
   push:
     branches: [main]
 
+defaults:
+  run:
+    working-directory: zimo-coordinator-app/zimo-coordinator-app
+
 jobs:
   typecheck:
     name: Typecheck
@@ -20,6 +24,7 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
+          cache-dependency-path: zimo-coordinator-app/zimo-coordinator-app/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -49,6 +54,7 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
+          cache-dependency-path: zimo-coordinator-app/zimo-coordinator-app/package-lock.json
 
       - name: Install dependencies
         run: npm ci
