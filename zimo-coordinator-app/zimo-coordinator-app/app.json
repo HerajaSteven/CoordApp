@@ -9,17 +9,13 @@
     "android": {
       "package": "com.zimoclan.coordinator",
       "_adaptiveIcon": "The three android-icon-*.png files in assets/ are Expo's template defaults — a blue chevron, not this product. Pointing the launcher at them would ship somebody else's mark. Until a foreground is drawn with the adaptive safe zone in mind (Android masks the outer third, which would cut the wordmark off this artwork), Android falls back to `icon` above, which is the real one.",
-      "usesCleartextTraffic": true,
       "permissions": [
         "android.permission.INTERNET",
-        "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION",
-        "CAMERA",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE",
-        "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
-        "android.permission.CAMERA",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.CAMERA"
+      ],
+      "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
       ]
     },
@@ -48,7 +44,9 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Zimo Coordinator to access your camera to capture farm evidence photos."
+          "cameraPermission": "Allow Zimo Coordinator to access your camera to capture farm evidence photos.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ],
       "@sentry/react-native/expo",
