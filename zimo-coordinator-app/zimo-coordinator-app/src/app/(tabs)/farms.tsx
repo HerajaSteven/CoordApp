@@ -1,17 +1,19 @@
-import React, { useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
+  ScrollView,
   TouchableOpacity,
   RefreshControl,
 } from 'react-native';
+import { MagnifyingGlass, X } from 'phosphor-react-native';
 import { Text, TextInput } from '@/components/ui/typography';
 import { FlatList } from 'react-native';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Network from 'expo-network';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { farmsApi, clustersApi } from '@/services/api';
-import { StatusBadge, LoadingSpinner, ErrorMessage, ProgressBar, Card } from '@/components/ui';
+import { StatusBadge, LoadingSpinner, ErrorMessage, ProgressBar, Card, statusLabel } from '@/components/ui';
 import type { FarmRegistration, ClusterFarm } from '@/types';
 
 /**
@@ -39,6 +41,8 @@ function FarmListItem({ farm, onPress }: { farm: FarmRegistration; onPress: () =
     <TouchableOpacity
       onPress={onPress}
       activeOpacity={0.75}
+      accessibilityRole="button"
+      accessibilityLabel={`${farm.farmName}, ${farm.name}, ${statusLabel(farm.status)}`}
       className="bg-card mx-4 mb-3 rounded-2xl p-4 shadow-sm"
       style={{ elevation: 2 }}
     >
@@ -48,7 +52,7 @@ function FarmListItem({ farm, onPress }: { farm: FarmRegistration; onPress: () =
             {farm.farmName}
           </Text>
           <Text className="text-text-3 text-xs mt-0.5" numberOfLines={1}>
-            {farm.name} · {farm.farmLocation}
+            {[farm.name, farm.farmLocation].filter(Boolean).join(' · ')}
           </Text>
         </View>
         <StatusBadge status={farm.status} />
@@ -65,20 +69,20 @@ function FarmListItem({ farm, onPress }: { farm: FarmRegistration; onPress: () =
         </View>
       </View>
 
-      <View className="flex-row items-center mt-2 gap-3">
-        <Text className="text-xs text-text-3">📍 {farm.state}</Text>
-        <Text className="text-xs text-text-3">📐 {farm.farmSize} {farm.farmUnit}</Text>
-        <Text className="text-xs text-text-3">🌱 {farm.farmerType}</Text>
-      </View>
+      <Text className="text-xs text-text-3 mt-2" numberOfLines={1}>
+        {[farm.state, farm.farmSize ? `${farm.farmSize} ${farm.farmUnit ?? ''}`.trim() : '', farm.farmerType]
+          .filter(Boolean)
+          .join(' · ')}
+      </Text>
     </TouchableOpacity>
   );
 }
 
 const CLUSTER_STATUS: Record<string, { label: string; color: string; bg: string }> = {
-  pending:     { label: 'Pending',     color: '#8896A7', bg: '#F5F7FA' },
-  in_progress: { label: 'In Progress', color: '#F4B400', bg: '#FEF9E7' },
+  pending:     { label: 'Pending',     color: '#5B6778', bg: '#F5F7FA' },
+  in_progress: { label: 'In Progress', color: '#8A6100', bg: '#FEF9E7' },
   verified:    { label: 'Verified',    color: '#0D7A3D', bg: '#E8F5EE' },
-  flagged:     { label: 'Flagged',     color: '#EF4444', bg: '#FEF2F2' },
+  flagged:     { label: 'Flagged',     color: '#C62828', bg: '#FEF2F2' },
 };
 
 function ClusterCard({ cluster, onPress }: { cluster: ClusterFarm; onPress: () => void }) {
@@ -86,11 +90,15 @@ function ClusterCard({ cluster, onPress }: { cluster: ClusterFarm; onPress: () =
   const memberCount = cluster.memberFarms?.length ?? 0;
 
   return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.8}>
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={`${cluster.label}, ${status.label}, ${memberCount} member farm${memberCount === 1 ? '' : 's'}`}
+    >
       <Card className="mb-3">
         <View className="flex-row items-center justify-between mb-1">
           <View className="flex-row items-center flex-1 mr-3">
-            <Text className="text-2xl mr-2">🗂️</Text>
             <View className="flex-1">
               <Text className="font-bold text-text" numberOfLines={1}>{cluster.label}</Text>
               <Text className="text-xs text-text-3 mt-0.5" numberOfLines={1}>
@@ -104,11 +112,11 @@ function ClusterCard({ cluster, onPress }: { cluster: ClusterFarm; onPress: () =
         </View>
 
         {cluster.address && (
-          <Text className="text-xs text-text-3 mt-1" numberOfLines={1}>📌 {cluster.address}</Text>
+          <Text className="text-xs text-text-3 mt-1" numberOfLines={1}>{cluster.address}</Text>
         )}
 
         <Text className="text-xs text-text-3 mt-2">
-          👥 {memberCount} member farm{memberCount === 1 ? '' : 's'}
+          {memberCount} member farm{memberCount === 1 ? '' : 's'}
         </Text>
       </Card>
     </TouchableOpacity>
@@ -122,21 +130,52 @@ type Category = 'farms' | 'clusters';
 const FARM_STATUSES = ['', 'reviewing', 'verified', 'submitted', 'flagged'];
 const CLUSTER_STATUSES = ['', 'pending', 'in_progress', 'verified', 'flagged'];
 
+/*
+  PICKING MODE. Home's "Inspection" and "Report incident" open this list
+  to choose the farm; the choice then goes straight to that form. Without
+  it, a coordinator landed on the farm screen and had to find the button a
+  second time.
+*/
+type Pick = 'inspection' | 'incident';
+const PICK_COPY: Record<Pick, string> = {
+  inspection: 'Choose the farm to inspect',
+  incident: 'Choose the farm the incident is on',
+};
+
 export default function FarmsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const params = useLocalSearchParams<{ pick?: string }>();
+  const pick: Pick | null = params.pick === 'inspection' || params.pick === 'incident' ? params.pick : null;
+  const openFarm = (appId: string) => {
+    if (pick) {
+      router.setParams({ pick: undefined });
+      router.push(`/${pick}/${appId}`);
+      return;
+    }
+    router.push(`/farm/${appId}`);
+  };
 
   const [category, setCategory] = useState<Category>('farms');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
-  const handleSearch = useCallback((text: string) => {
-    setSearch(text);
-    const t = setTimeout(() => setDebouncedSearch(text), 400);
+  /*
+    Debounced in an effect. The handler used to start a timer per keystroke
+    and return a cleanup nobody called, so every letter still ran its own
+    search 400ms later — "okafor" was six requests, not one.
+  */
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 400);
     return () => clearTimeout(t);
-  }, []);
+  }, [search]);
+  const handleSearch = setSearch;
+
+  useEffect(() => {
+    if (pick) setCategory('farms');
+  }, [pick]);
 
   /*
     Switching category clears the filter. The two vocabularies do not
@@ -263,10 +302,26 @@ export default function FarmsScreen() {
   return (
     <View className="flex-1 bg-bg">
       <View className="bg-white pb-3 px-5 border-b border-border" style={{ paddingTop: insets.top + 12 }}>
-        <Text className="text-xl font-bold text-text mb-3">My Farms</Text>
+        <Text className="text-xl font-bold text-text mb-3" accessibilityRole="header">My farms</Text>
+
+        {pick && (
+          <View className="flex-row items-center bg-green-50 border border-green-100 rounded-xl px-3 py-2.5 mb-3">
+            <Text className="flex-1 text-sm font-medium text-green-600">{PICK_COPY[pick]}</Text>
+            <TouchableOpacity
+              onPress={() => router.setParams({ pick: undefined })}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel choosing a farm"
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Text className="text-sm font-semibold text-green-600">Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* The two categories. */}
-        <View className="flex-row bg-bg rounded-xl p-1 mb-3">
+        {/* Clusters cannot be inspected or reported on, so picking hides them. */}
+        {!pick && (
+        <View className="flex-row bg-bg rounded-xl p-1 mb-3" accessibilityRole="tablist">
           {([
             ['farms', 'Farms'],
             ['clusters', 'Clusters'],
@@ -274,6 +329,8 @@ export default function FarmsScreen() {
             <TouchableOpacity
               key={value}
               onPress={() => switchTo(value)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: category === value }}
               className={`flex-1 py-2 rounded-lg items-center ${
                 category === value ? 'bg-green-500' : ''
               }`}
@@ -289,13 +346,15 @@ export default function FarmsScreen() {
             </TouchableOpacity>
           ))}
         </View>
+        )}
 
         <View className="flex-row items-center bg-bg rounded-xl px-3 py-2.5 mb-3">
-          <Text className="text-text-3 mr-2">🔍</Text>
+          <View className="mr-2"><MagnifyingGlass size={16} color="#5B6778" /></View>
           <TextInput
+            accessibilityLabel={onFarms ? 'Search farms' : 'Search clusters'}
             className="flex-1 text-sm text-text"
             placeholder={
-              onFarms ? 'Search by name, farmer, App ID...' : 'Search by name, state, LGA...'
+              onFarms ? 'Farm, farmer or app ID' : 'Cluster, state or LGA'
             }
             placeholderTextColor="#8896A7"
             value={search}
@@ -303,27 +362,45 @@ export default function FarmsScreen() {
             returnKeyType="search"
           />
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => { setSearch(''); setDebouncedSearch(''); }}>
-              <Text className="text-text-3 ml-2">✕</Text>
+            <TouchableOpacity
+              onPress={() => { setSearch(''); setDebouncedSearch(''); }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              className="ml-2"
+            >
+              <X size={16} color="#5B6778" />
             </TouchableOpacity>
           )}
         </View>
 
-        <View className="flex-row gap-2">
+        {/*
+          Scrolls: five chips do not fit a 360dp phone once the type is
+          scaled up, and the last one was simply cut off.
+        */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          className="-mx-5"
+          contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
+        >
           {statusOptions.map((s) => (
             <TouchableOpacity
               key={s || 'all'}
               onPress={() => setStatusFilter(s)}
-              className={`px-3 py-1.5 rounded-full border ${
+              accessibilityRole="button"
+              accessibilityLabel={`Show ${s ? (onFarms ? statusLabel(s) : CLUSTER_STATUS[s]?.label ?? s) : 'all'}`}
+              accessibilityState={{ selected: statusFilter === s }}
+              className={`px-3 py-2 rounded-full border ${
                 statusFilter === s ? 'bg-green-500 border-green-500' : 'bg-white border-border'
               }`}
             >
               <Text className={`text-xs font-medium ${statusFilter === s ? 'text-white' : 'text-text-3'}`}>
-                {s ? (onFarms ? s : CLUSTER_STATUS[s]?.label ?? s) : 'All'}
+                {s ? (onFarms ? statusLabel(s) : CLUSTER_STATUS[s]?.label ?? s) : 'All'}
               </Text>
             </TouchableOpacity>
           ))}
-        </View>
+        </ScrollView>
       </View>
 
       {active.isLoading ? (
@@ -352,13 +429,16 @@ export default function FarmsScreen() {
           }
           onEndReachedThreshold={0.4}
           renderItem={({ item }) => (
-            <FarmListItem farm={item} onPress={() => router.push(`/farm/${item.appId}`)} />
+            <FarmListItem farm={item} onPress={() => openFarm(item.appId)} />
           )}
           ListEmptyComponent={
             <View className="items-center py-16">
-              <Text className="text-4xl mb-3">🌾</Text>
-              <Text className="text-text-3 text-center">
-                {debouncedSearch ? `No farms match "${debouncedSearch}"` : 'No farms assigned yet.'}
+              <Text className="text-text-3 text-center px-8">
+                {debouncedSearch
+                  ? `No farms match “${debouncedSearch}”.`
+                  : statusFilter
+                    ? `No farms are ${statusLabel(statusFilter).toLowerCase()}.`
+                    : 'No farms assigned yet.'}
               </Text>
             </View>
           }
@@ -405,11 +485,10 @@ export default function FarmsScreen() {
             )}
             ListEmptyComponent={
               <View className="items-center py-16">
-                <Text className="text-4xl mb-3">🗂️</Text>
-                <Text className="text-text-3 text-center">
+                  <Text className="text-text-3 text-center">
                   {debouncedSearch || statusFilter
-                    ? 'No cluster farms match your filters.'
-                    : 'No cluster farms assigned yet.'}
+                    ? 'No clusters match.'
+                    : 'No clusters assigned yet.'}
                 </Text>
               </View>
             }

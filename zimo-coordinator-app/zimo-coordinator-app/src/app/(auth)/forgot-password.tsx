@@ -101,10 +101,10 @@ export default function ForgotPasswordScreen() {
       >
         <View className="flex-1 justify-center px-6 py-12">
           <View className="mb-8">
-            <Text className="text-2xl font-bold text-text">Set your password</Text>
+            <Text className="text-2xl font-bold text-text" accessibilityRole="header">Set your password</Text>
             <Text className="text-text-3 mt-1">
               {stage === 'email'
-                ? 'Use this the first time you sign in after your application is approved, or if you have forgotten your password.'
+                ? 'For your first sign-in after approval, or if you have forgotten your password.'
                 : `We sent a code to ${email.trim()}. Enter it with your new password.`}
             </Text>
           </View>
@@ -118,24 +118,27 @@ export default function ForgotPasswordScreen() {
                   keyboardType="email-address"
                   autoCapitalize="none"
                   autoComplete="email"
+                  autoCorrect={false}
+                  returnKeyType="send"
+                  onSubmitEditing={sendCode}
                   value={email}
                   onChangeText={setEmail}
                 />
-                {problem ? <Text className="text-red-500 text-sm">{problem}</Text> : null}
-                <Button label="Send Code" onPress={sendCode} loading={loading} fullWidth size="lg" />
+                {problem ? <Text className="text-red-500 text-sm" accessibilityLiveRegion="assertive">{problem}</Text> : null}
+                <Button label="Send code" onPress={sendCode} loading={loading} fullWidth size="lg" />
               </>
             ) : (
               <>
-                <Input label="Code from the email" keyboardType="number-pad" autoCapitalize="none" value={code} onChangeText={setCode} />
-                <Input label="New password" placeholder="At least 8 characters" secureTextEntry value={password} onChangeText={setPassword} />
-                <Input label="New password again" secureTextEntry value={confirm} onChangeText={setConfirm} />
-                {problem ? <Text className="text-red-500 text-sm">{problem}</Text> : null}
-                <Button label="Set Password and Sign In" onPress={setNewPassword} loading={loading} fullWidth size="lg" />
+                <Input label="Code from the email" keyboardType="number-pad" autoCapitalize="none" autoComplete="one-time-code" textContentType="oneTimeCode" value={code} onChangeText={setCode} />
+                <Input label="New password" placeholder="At least 8 characters" secureTextEntry autoComplete="new-password" textContentType="newPassword" value={password} onChangeText={setPassword} />
+                <Input label="New password again" secureTextEntry autoComplete="new-password" textContentType="newPassword" value={confirm} onChangeText={setConfirm} />
+                {problem ? <Text className="text-red-500 text-sm" accessibilityLiveRegion="assertive">{problem}</Text> : null}
+                <Button label="Set password and sign in" onPress={setNewPassword} loading={loading} fullWidth size="lg" />
                 <Button label="Send a new code" onPress={sendCode} variant="ghost" fullWidth disabled={loading} />
               </>
             )}
 
-            <Button label="Back to Sign In" onPress={() => router.replace('/(auth)/login')} variant="secondary" fullWidth />
+            <Button label="Back to sign in" onPress={() => router.replace('/(auth)/login')} variant="secondary" fullWidth />
           </View>
         </View>
       </ScrollView>

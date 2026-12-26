@@ -47,11 +47,17 @@ module.exports = {
           50: "#FEF9E7",
           100: "#FDEFC2",
           500: "#F4B400",
+          /* Text on white or yellow-50. #F4B400 is 1.9:1 there — unreadable
+             outdoors; this is 5.5:1 and still reads as the same amber. */
+          700: "#8A6100",
         },
         red: {
           DEFAULT: "#EF4444",
           50: "#FEF2F2",
-          500: "#EF4444",
+          /* #EF4444 was 3.8:1 on white, under the 4.5 small text needs —
+             and white on it was the same. Every error line and every
+             danger button uses this. */
+          500: "#C62828",
         },
         bg: "#F5F7FA",
         card: "#FFFFFF",
@@ -59,7 +65,9 @@ module.exports = {
         text: {
           DEFAULT: "#1A2332",
           2: "#4A5568",
-          3: "#8896A7",
+          /* Secondary text is most of the text on a field screen, read in
+             sunlight. #8896A7 was 3:1; this is 5.3:1 on the page grey. */
+          3: "#5B6778",
         },
       },
     },

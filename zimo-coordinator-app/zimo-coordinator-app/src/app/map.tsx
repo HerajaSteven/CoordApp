@@ -242,7 +242,7 @@ export default function FarmMapScreen() {
   if (isError && !data) {
     return (
       <View className="flex-1 bg-bg">
-        <Stack.Screen options={{ title: 'Farm Map', headerShown: true }} />
+        <Stack.Screen options={{ title: 'Farm map', headerShown: true }} />
         <ErrorMessage
           message="No saved farm list is available on this device. Connect once to download assigned farms for offline use."
           onRetry={refetch}
@@ -255,7 +255,7 @@ export default function FarmMapScreen() {
     <View className="flex-1 bg-bg">
       <Stack.Screen
         options={{
-          title: 'Farm Map',
+          title: 'Farm map',
           headerShown: true,
           headerLeft: () => <HeaderBackButton fallbackHref="/(tabs)" />,
         }}
@@ -308,7 +308,7 @@ export default function FarmMapScreen() {
           <Text className="font-bold text-text">
             {currentLocation ? 'Nearest first' : 'Your farms'}
           </Text>
-          <TouchableOpacity onPress={() => locateMe()}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => locateMe()}>
             <Text className="text-green-500 text-sm font-semibold">
               {isLocating ? 'Locating…' : 'Locate me'}
             </Text>
@@ -322,7 +322,7 @@ export default function FarmMapScreen() {
         )}
 
         {byDistance.map((farm) => (
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             key={farm.appId}
             activeOpacity={0.8}
             onPress={() => {
@@ -361,7 +361,7 @@ export default function FarmMapScreen() {
             </Text>
 
             {unlocated.map((farm) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={farm.appId}
                 activeOpacity={0.8}
                 onPress={() => router.push(`/farm/${farm.appId}`)}

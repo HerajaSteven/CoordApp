@@ -93,7 +93,7 @@ export function EvidenceGallery({
           <Text className="text-xs text-text-3 mb-3">Tap to view full size.</Text>
           <View className="flex-row flex-wrap -mx-1">
             {photos.map((photo) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={`${photo.relatedTo}-${photo.filename}`}
                 className="w-1/3 px-1 mb-3"
                 onPress={() => setViewing(photo)}
@@ -121,7 +121,7 @@ export function EvidenceGallery({
           </Text>
           <Divider className="mb-2" />
           {documents.map((doc, index) => (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               key={`${doc.relatedTo}-${doc.filename}`}
               onPress={() => void Linking.openURL(doc.url)}
               activeOpacity={0.7}

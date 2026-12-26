@@ -101,7 +101,7 @@ function IdentityStep({ appId, unitId, siteId, onNext, completedSteps }: {
       });
       onNext();
     } catch (err: unknown) {
-      Alert.alert('Error', (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ?? 'Failed to save identity step.');
+      Alert.alert('Not saved', getErrorMessage(err, 'Failed to save identity step.'));
     } finally {
       setLoading(false);
     }
@@ -113,7 +113,7 @@ function IdentityStep({ appId, unitId, siteId, onNext, completedSteps }: {
         <Text className="font-bold text-text text-base mb-3">Capture Photos</Text>
 
         <View className="flex-row gap-3 mb-4">
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             onPress={() => {
               if (shouldUseGallery) {
                 pickFromGallery('id-selfie');
@@ -133,7 +133,7 @@ function IdentityStep({ appId, unitId, siteId, onNext, completedSteps }: {
             )}
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             onPress={() => {
               if (shouldUseGallery) {
                 pickFromGallery('id-doc');
@@ -183,7 +183,8 @@ function IdentityStep({ appId, unitId, siteId, onNext, completedSteps }: {
             <Text className="text-sm text-text-3 mb-2">Mismatch reason:</Text>
             {["Photo doesn't match", 'Farmer not on-site', 'Denies registering', 'Wrong location', 'Other'].map(
               (reason) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="radio"
+                  accessibilityState={{ checked: mismatchReason === reason }}
                   key={reason}
                   onPress={() => setMismatchReason(reason)}
                   className={`flex-row items-center py-2.5 border-b border-border`}
@@ -233,7 +234,8 @@ function CategoryChips({ categories, selected, onToggle }: {
         const chosen = selected.includes(category.categoryKey);
 
         return (
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="checkbox"
+            accessibilityState={{ checked: chosen }}
             key={category._id}
             onPress={() => onToggle(category.categoryKey)}
             className={`flex-row items-center px-3 py-2.5 rounded-xl border-2 ${
@@ -325,7 +327,7 @@ function FarmTypeStep({ appId, unitId, siteId, onNext, currentFarmType, declared
       });
       onNext(selected);
     } catch (err: unknown) {
-      Alert.alert('Error', (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ?? 'Failed.');
+      Alert.alert('Not saved', getErrorMessage(err, 'That did not save. Try again.'));
     } finally {
       setLoading(false);
     }
@@ -341,7 +343,8 @@ function FarmTypeStep({ appId, unitId, siteId, onNext, currentFarmType, declared
     <View>
       <Text className="text-text-3 text-sm mb-4">This determines the verification checklist used for this farm.</Text>
       {options.map((opt) => (
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="radio"
+          accessibilityState={{ checked: selected === opt.value }}
           key={opt.value}
           onPress={() => setSelected(opt.value)}
           className={`flex-row items-center p-4 rounded-2xl mb-3 border-2 ${
@@ -683,9 +686,9 @@ function GPSStep({
     try {
       await saveGpsPoint(loc.lat, loc.lng, loc.accuracyMeters);
       setGpsSaved(true);
-    } catch {
+    } catch (err) {
       setManualMode(true);
-      Alert.alert('Error', 'Failed to save GPS coordinates.');
+      Alert.alert('Not saved', getErrorMessage(err, 'The GPS location did not save. Try again.'));
     } finally {
       setLoading(false);
     }
@@ -714,8 +717,8 @@ function GPSStep({
       await saveGpsPoint(lat, lng, accuracy);
       setGpsSaved(true);
       Alert.alert('Saved', 'Manual coordinates saved successfully.');
-    } catch {
-      Alert.alert('Error', 'Failed to save manual coordinates.');
+    } catch (err) {
+      Alert.alert('Not saved', getErrorMessage(err, 'The coordinates did not save. Try again.'));
     } finally {
       setLoading(false);
     }
@@ -882,7 +885,7 @@ function GPSStep({
           fullWidth
         />
 
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           onPress={() => setManualMode((v) => !v)}
           className="mt-3"
           disabled={gpsSaved}
@@ -938,14 +941,14 @@ function GPSStep({
 
         {isWalking && (
           <View className="bg-yellow-50 rounded-xl p-3 mb-3">
-            <Text className="text-yellow-500 font-semibold">🔴 Walk in progress</Text>
+            <Text className="text-yellow-700 font-semibold">🔴 Walk in progress</Text>
             <Text className="text-text-3 text-xs mt-1">{walkPoints.length} points recorded and saved on this device</Text>
           </View>
         )}
 
         {!boundarySaved && !isWalking && (localBoundaryDraft?.points.length ?? 0) > 0 && (
           <View className="bg-yellow-50 rounded-xl p-3 mb-3">
-            <Text className="text-yellow-500 font-semibold">
+            <Text className="text-yellow-700 font-semibold">
               {walkEnded ? 'Walk ended — measured on this device' : 'Walk saved on this device'}
             </Text>
             <Text className="text-text-3 text-xs mt-1">
@@ -964,7 +967,7 @@ function GPSStep({
               </Text>
             )}
             {walkEnded && localSize.rejection && (
-              <Text className="text-yellow-500 text-xs mt-1 font-semibold">{localSize.rejection}</Text>
+              <Text className="text-yellow-700 text-xs mt-1 font-semibold">{localSize.rejection}</Text>
             )}
             {/*
               Labelled an estimate, every time it is shown. A boundary
@@ -993,7 +996,7 @@ function GPSStep({
 
         {boundarySaved && walk?.walkRejection && (
           <View className="bg-yellow-50 rounded-xl p-3 mb-3">
-            <Text className="text-yellow-500 font-semibold">⚠️ Saved — but not a measurement</Text>
+            <Text className="text-yellow-700 font-semibold">⚠️ Saved — but not a measurement</Text>
             <Text className="text-text text-xs mt-1">{walk.walkRejection}</Text>
             <Text className="text-text-3 text-xs mt-1">
               {describeArea(walk)} · {walk.pointCount} points
@@ -1015,7 +1018,7 @@ function GPSStep({
                 twice it are both worth a second look before anybody lends on it. */}
             {walk.areaDiscrepancyPct != null && (
               <Text
-                className={`text-xs mt-1 ${("fraudSignals" in walk && walk.fraudSignals.significantAreaDiscrepancy) ? 'text-yellow-500 font-semibold' : 'text-text-3'}`}
+                className={`text-xs mt-1 ${("fraudSignals" in walk && walk.fraudSignals.significantAreaDiscrepancy) ? 'text-yellow-700 font-semibold' : 'text-text-3'}`}
               >
                 {walk.areaDiscrepancyPct > 0 ? '+' : ''}
                 {walk.areaDiscrepancyPct.toFixed(1)}% against the size the farmer declared
@@ -1272,7 +1275,7 @@ function LandOwnershipStep({ appId, unitId, siteId, onNext }: { appId: string; u
       });
       onNext();
     } catch (err: unknown) {
-      Alert.alert('Error', (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ?? 'Failed.');
+      Alert.alert('Not saved', getErrorMessage(err, 'That did not save. Try again.'));
     } finally {
       setLoading(false);
     }
@@ -1285,9 +1288,10 @@ function LandOwnershipStep({ appId, unitId, siteId, onNext }: { appId: string; u
   return (
     <View>
       <Card className="mb-4">
-        <Text className="font-bold text-text mb-3">Ownership Type</Text>
+        <Text className="font-bold text-text mb-3">Ownership type</Text>
         {ownershipTypes.map((t) => (
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="radio"
+            accessibilityState={{ checked: selectedType === t }}
             key={t}
             onPress={() => setValue('ownershipType', t)}
             className={`flex-row items-center py-3 border-b border-border`}
@@ -1352,10 +1356,11 @@ function InfrastructureStep({ appId, unitId, siteId, onNext }: { appId: string; 
       <Text className="text-sm font-medium text-text-2 mb-2">{label}</Text>
       <View className="flex-row flex-wrap gap-2">
         {options.map((o) => (
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="radio"
+            accessibilityState={{ checked: value === o }}
             key={o}
             onPress={() => onSelect(o)}
-            className={`px-3 py-2 rounded-xl border ${value === o ? 'border-green-500 bg-green-50' : 'border-border bg-card'}`}
+            className={`px-3 py-2.5 rounded-xl border ${value === o ? 'border-green-500 bg-green-50' : 'border-border bg-card'}`}
           >
             <Text className={`text-xs font-medium ${value === o ? 'text-green-500' : 'text-text-3'}`}>{o}</Text>
           </TouchableOpacity>
@@ -1387,7 +1392,7 @@ function InfrastructureStep({ appId, unitId, siteId, onNext }: { appId: string; 
       });
       onNext();
     } catch (err: unknown) {
-      Alert.alert('Error', (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ?? 'Failed.');
+      Alert.alert('Not saved', getErrorMessage(err, 'That did not save. Try again.'));
     } finally {
       setLoading(false);
     }
@@ -1448,7 +1453,7 @@ function CategoryField({ field, value, onChange }: {
             const chosen = current === option;
 
             return (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={option}
                 onPress={() => {
                   /* Tapping the chosen one clears it, so a question answered
@@ -1694,7 +1699,7 @@ function CapacityStep({ appId, unitId, siteId, onNext, farmType, declared, recor
       });
       onNext();
     } catch (err: unknown) {
-      Alert.alert('Error', (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ?? 'Failed.');
+      Alert.alert('Not saved', getErrorMessage(err, 'That did not save. Try again.'));
     } finally {
       setLoading(false);
     }
@@ -1705,7 +1710,7 @@ function CapacityStep({ appId, unitId, siteId, onNext, farmType, declared, recor
       <Card className="mb-4">
         <Text className="font-bold text-text mb-3">Measurement Method</Text>
         {['gps_walk', 'satellite', 'farmer_stated'].map((m) => (
-          <TouchableOpacity key={m} onPress={() => setMethod(m)} className="flex-row items-center py-2.5 border-b border-border">
+          <TouchableOpacity accessibilityRole="radio" accessibilityState={{ checked: method === m }} key={m} onPress={() => setMethod(m)} className="flex-row items-center py-2.5 border-b border-border">
             <View className={`w-5 h-5 rounded-full border-2 mr-3 items-center justify-center ${method === m ? 'border-green-500' : 'border-border'}`}>
               {method === m && <View className="w-2.5 h-2.5 bg-green-500 rounded-full" />}
             </View>
@@ -1866,7 +1871,7 @@ function EvidenceStep({ appId, unitId, siteId, onNext, farmType }: {
       });
       onNext();
     } catch (err: unknown) {
-      Alert.alert('Error', (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ?? 'Failed.');
+      Alert.alert('Not saved', getErrorMessage(err, 'That did not save. Try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -1897,7 +1902,7 @@ function EvidenceStep({ appId, unitId, siteId, onNext, farmType }: {
                 {photo && !photo.fileId && !isUploadingSlot(slot.key) && <Badge label="Not uploaded, tap to retry" variant="yellow" />}
                 {!photo && saved && <Badge label="Captured earlier" variant="green" />}
               </View>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => handleCapture(slot.key)}
                 className={`h-28 rounded-xl overflow-hidden items-center justify-center border-2 border-dashed ${photo || saved ? 'border-green-500' : 'border-border'}`}
               >
@@ -1963,7 +1968,7 @@ function ReviewStep({ appId, unitId, siteId, farmName, onSubmit }: {
       });
       onSubmit();
     } catch (err: unknown) {
-      Alert.alert('Error', (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ?? 'Failed to submit.');
+      Alert.alert('Not saved', getErrorMessage(err, 'Failed to submit.'));
     } finally {
       setLoading(false);
     }
@@ -2400,7 +2405,7 @@ export default function VerificationWizard() {
         {/* Step dots */}
         <View className="flex-row justify-center mt-3 gap-1.5">
           {visibleSteps.map((s, i) => (
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               key={s}
               onPress={() => {
                 if (isUnit && s === 'review' && !unitBoundaryReady) return;

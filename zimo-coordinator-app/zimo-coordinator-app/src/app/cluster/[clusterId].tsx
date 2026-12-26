@@ -9,10 +9,10 @@ import { VerificationProgress } from '@/components/VerificationProgress';
 import { STEPS } from '@/features/verification/steps';
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
-  pending:     { label: 'Pending',     color: '#8896A7', bg: '#F5F7FA' },
-  in_progress: { label: 'In Progress', color: '#F4B400', bg: '#FEF9E7' },
+  pending:     { label: 'Pending',     color: '#5B6778', bg: '#F5F7FA' },
+  in_progress: { label: 'In Progress', color: '#8A6100', bg: '#FEF9E7' },
   verified:    { label: 'Verified',    color: '#0D7A3D', bg: '#E8F5EE' },
-  flagged:     { label: 'Flagged',     color: '#EF4444', bg: '#FEF2F2' },
+  flagged:     { label: 'Flagged',     color: '#C62828', bg: '#FEF2F2' },
 };
 
 export default function ClusterDetailScreen() {
@@ -213,7 +213,7 @@ export default function ClusterDetailScreen() {
           )}
         </Card>
 
-        <TouchableOpacity
+        <TouchableOpacity accessibilityRole="button"
           onPress={openWizard}
           className={`rounded-2xl p-4 items-center ${underReview ? 'bg-gray-300' : 'bg-green-500'}`}
           activeOpacity={0.85}

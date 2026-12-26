@@ -9,17 +9,23 @@ import { Card, SectionHeader, StatusBadge, LoadingSpinner, ErrorMessage } from '
 import type { FarmRegistration } from '@/types';
 
 function AlertCard({ farm, onPress }: { farm: FarmRegistration; onPress: () => void }) {
-  const isOverdue = farm.status === 'reviewing';
   const isMismatch = farm.status === 'flagged';
   return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.8}>
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={`${farm.farmName}, ${isMismatch ? 'flagged for review' : 'paid, verification in progress'}`}
+    >
       <Card className="mb-3 border-l-4" style={{ borderLeftColor: isMismatch ? '#EF4444' : '#F4B400' }}>
         <View className="flex-row items-center justify-between">
           <View className="flex-1 mr-3">
             <Text className="font-bold text-text">{farm.farmName}</Text>
-            <Text className="text-xs text-text-3 mt-0.5">{farm.farmLocation} · {farm.appId}</Text>
-            <Text className="text-xs mt-1" style={{ color: isMismatch ? '#EF4444' : '#F4B400' }}>
-              {isMismatch ? '⚠ Flagged for review' : '⏱ Verification in progress'}
+            <Text className="text-xs text-text-3 mt-0.5" numberOfLines={1}>
+              {[farm.farmLocation, farm.appId].filter(Boolean).join(' · ')}
+            </Text>
+            <Text className="text-xs font-medium mt-1" style={{ color: isMismatch ? '#C62828' : '#8A6100' }}>
+              {isMismatch ? 'Flagged for review' : 'Paid · verification not finished'}
             </Text>
           </View>
           <StatusBadge status={farm.status} />
@@ -67,8 +73,8 @@ export default function MonitorScreen() {
       refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor="#0D7A3D" />}
     >
       <View className="bg-white pb-4 px-5 border-b border-border mb-4" style={{ paddingTop: insets.top + 12 }}>
-        <Text className="text-xl font-bold text-text">Monitoring</Text>
-        <Text className="text-text-3 text-sm mt-0.5">Alerts and farm status overview</Text>
+        <Text className="text-xl font-bold text-text" accessibilityRole="header">Monitoring</Text>
+        <Text className="text-text-3 text-sm mt-0.5">Farms that need attention</Text>
       </View>
 
       <View className="px-5">
@@ -79,8 +85,8 @@ export default function MonitorScreen() {
             <Text className="text-xs text-text-3 mt-1 text-center">Flagged</Text>
           </Card>
           <Card className="flex-1 items-center py-4">
-            <Text className="text-2xl font-bold text-yellow-500">{inProgress.length}</Text>
-            <Text className="text-xs text-text-3 mt-1 text-center">In Progress</Text>
+            <Text className="text-2xl font-bold text-yellow-700">{inProgress.length}</Text>
+            <Text className="text-xs text-text-3 mt-1 text-center">In review</Text>
           </Card>
           <Card className="flex-1 items-center py-4">
             <Text className="text-2xl font-bold text-green-500">
@@ -93,7 +99,7 @@ export default function MonitorScreen() {
         {/* Alerts */}
         {alerts.length > 0 && (
           <>
-            <SectionHeader title={`Alerts (${alerts.length})`} />
+            <SectionHeader title={`Needs attention (${alerts.length})`} />
             {alerts.map((farm) => (
               <AlertCard
                 key={farm.appId}
@@ -106,9 +112,8 @@ export default function MonitorScreen() {
 
         {alerts.length === 0 && (
           <Card className="items-center py-10">
-            <Text className="text-4xl mb-3">✅</Text>
             <Text className="font-semibold text-text">All clear</Text>
-            <Text className="text-text-3 text-sm mt-1">No alerts at this time.</Text>
+            <Text className="text-text-3 text-sm mt-1">No farm needs attention.</Text>
           </Card>
         )}
       </View>

@@ -29,8 +29,8 @@ import { useOfflineStore } from '@/store/offline.store';
 const CROP_HEALTH = [
   { value: 'excellent', label: 'Excellent', color: '#0D7A3D', bg: '#ECFDF3' },
   { value: 'good', label: 'Good', color: '#4C9A2A', bg: '#F3FBEF' },
-  { value: 'fair', label: 'Fair', color: '#F4B400', bg: '#FEF9E7' },
-  { value: 'poor', label: 'Poor', color: '#EF4444', bg: '#FEF2F2' },
+  { value: 'fair', label: 'Fair', color: '#8A6100', bg: '#FEF9E7' },
+  { value: 'poor', label: 'Poor', color: '#C62828', bg: '#FEF2F2' },
 ] as const;
 
 type CropHealth = (typeof CROP_HEALTH)[number]['value'];
@@ -113,7 +113,7 @@ export default function InspectionScreen() {
         notes: notes.trim() || undefined,
       });
 
-      Alert.alert('Inspection saved on this device', 'This visit will be sent when sync succeeds.', [
+      Alert.alert('Inspection saved', 'It sends as soon as the phone has a network.', [
         { text: 'OK', onPress: () => router.back() },
       ]);
     } catch (err) {
@@ -128,7 +128,7 @@ export default function InspectionScreen() {
       <Stack.Screen
         options={{
           headerShown: true,
-          title: 'Farm Inspection',
+          title: 'Farm inspection',
           headerStyle: { backgroundColor: '#0D7A3D' },
           headerTintColor: '#fff',
           headerTitleStyle: { fontFamily: FACE.bold, color: '#fff' },
@@ -155,13 +155,16 @@ export default function InspectionScreen() {
         </Card>
 
         <Card className="mb-4">
-          <Text className="font-bold text-text mb-3">How does the crop look? *</Text>
+          <Text className="font-bold text-text mb-3" accessibilityRole="header">How does the crop look? *</Text>
           <View className="flex-row gap-2">
             {CROP_HEALTH.map((h) => (
               <TouchableOpacity
                 key={h.value}
                 onPress={() => setCropHealth(h.value)}
-                className="flex-1 py-3 rounded-xl items-center border-2"
+                accessibilityRole="radio"
+                accessibilityLabel={`Crop health ${h.label}`}
+                accessibilityState={{ checked: cropHealth === h.value }}
+                className="flex-1 py-3 rounded-xl items-center border-2 min-h-[48px] justify-center"
                 style={{
                   borderColor: cropHealth === h.value ? h.color : '#E8EDF3',
                   backgroundColor: cropHealth === h.value ? h.bg : '#fff',
@@ -169,7 +172,7 @@ export default function InspectionScreen() {
               >
                 <Text
                   className="text-xs font-semibold"
-                  style={{ color: cropHealth === h.value ? h.color : '#8896A7' }}
+                  style={{ color: cropHealth === h.value ? h.color : '#5B6778' }}
                 >
                   {h.label}
                 </Text>
@@ -179,9 +182,9 @@ export default function InspectionScreen() {
         </Card>
 
         <Card className="mb-4">
-          <Text className="font-bold text-text mb-1">What did you see?</Text>
+          <Text className="font-bold text-text mb-1" accessibilityRole="header">What did you see?</Text>
           <Text className="text-xs text-text-3 mb-2">
-            Each is asked separately. A farm can show pests and still have healthy crop.
+            Tick each one you saw. A farm can show pests and still have healthy crop.
           </Text>
           {SIGNS.map((sign) => {
             const [on, set] = toggles[sign.key];
@@ -192,6 +195,10 @@ export default function InspectionScreen() {
                 onPress={() => set(!on)}
                 className="flex-row items-center py-3 border-b border-border"
                 activeOpacity={0.7}
+                accessibilityRole="checkbox"
+                accessibilityLabel={sign.label}
+                accessibilityHint={sign.hint}
+                accessibilityState={{ checked: on }}
               >
                 <View
                   className={`w-5 h-5 rounded mr-3 items-center justify-center border-2 ${
@@ -228,7 +235,7 @@ export default function InspectionScreen() {
         <Card className="mb-6">
           <Input
             label="Notes (optional)"
-            placeholder="Anything else worth recording about this visit..."
+            placeholder="Anything else worth recording"
             value={notes}
             onChangeText={(t) => setNotes(t.slice(0, NOTES_LIMIT))}
             multiline
@@ -239,7 +246,7 @@ export default function InspectionScreen() {
         </Card>
 
         <Button
-          label={loading ? 'Recording...' : 'Record Inspection'}
+          label="Save inspection"
           onPress={submit}
           loading={loading}
           disabled={cropHealth === ''}

@@ -38,7 +38,7 @@ function BatchRow({ batch, chosen, onPress }: {
   onPress: () => void;
 }) {
   return (
-    <TouchableOpacity
+    <TouchableOpacity accessibilityRole="button"
       onPress={onPress}
       activeOpacity={0.85}
       className={`p-3 rounded-xl mb-2 border-2 ${
@@ -336,7 +336,7 @@ export default function HarvestPickupScreen() {
   if (farmsQuery.isError && !farmsQuery.data && drafts.length === 0) {
     return (
       <View className="flex-1 bg-bg">
-        <Stack.Screen options={{ title: 'Harvest Pickup', headerShown: true }} />
+        <Stack.Screen options={{ title: 'Harvest pickup', headerShown: true }} />
         <ErrorMessage
           message="No saved collection list is available on this device. Connect once to download eligible farms and batches for offline use."
           onRetry={farmsQuery.refetch}
@@ -349,7 +349,7 @@ export default function HarvestPickupScreen() {
     <View className="flex-1 bg-bg">
       <Stack.Screen
         options={{
-          title: 'Harvest Pickup',
+          title: 'Harvest pickup',
           headerShown: true,
           headerLeft: () => <HeaderBackButton fallbackHref="/(tabs)" />,
         }}
@@ -381,7 +381,7 @@ export default function HarvestPickupScreen() {
                       fullWidth
                     />
                   </View>
-                  <TouchableOpacity onPress={() => void deleteDraft(draft)} disabled={saving}>
+                  <TouchableOpacity accessibilityRole="button" onPress={() => void deleteDraft(draft)} disabled={saving}>
                     <Text className="text-red-500 text-xs font-semibold px-2">Remove</Text>
                   </TouchableOpacity>
                 </View>
@@ -410,7 +410,7 @@ export default function HarvestPickupScreen() {
           <>
             <Text className="font-bold text-text mb-3">Which farm?</Text>
             {farms.map((option) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={option.farm_profile_id}
                 activeOpacity={0.85}
                 onPress={() => {
@@ -522,11 +522,11 @@ export default function HarvestPickupScreen() {
               </Text>
             ) : (
               <View className="flex-row flex-wrap gap-2 mb-2">
-                <TouchableOpacity onPress={() => setDriverId(null)} className={`px-3 py-2 rounded-full border ${driverId === null ? 'bg-green-500 border-green-500' : 'border-border'}`}>
+                <TouchableOpacity accessibilityRole="radio" accessibilityState={{ checked: driverId === null }} onPress={() => setDriverId(null)} className={`px-3 py-2 rounded-full border ${driverId === null ? 'bg-green-500 border-green-500' : 'border-border'}`}>
                   <Text className={driverId === null ? 'text-white text-xs' : 'text-text text-xs'}>No driver</Text>
                 </TouchableOpacity>
                 {(driversQuery.data ?? []).map((d) => (
-                  <TouchableOpacity key={d.id} onPress={() => setDriverId(d.id)} className={`px-3 py-2 rounded-full border ${driverId === d.id ? 'bg-green-500 border-green-500' : 'border-border'}`}>
+                  <TouchableOpacity accessibilityRole="radio" accessibilityState={{ checked: driverId === d.id }} key={d.id} onPress={() => setDriverId(d.id)} className={`px-3 py-2 rounded-full border ${driverId === d.id ? 'bg-green-500 border-green-500' : 'border-border'}`}>
                     <Text className={driverId === d.id ? 'text-white text-xs' : 'text-text text-xs'}>{d.fullName}</Text>
                   </TouchableOpacity>
                 ))}
@@ -553,7 +553,7 @@ export default function HarvestPickupScreen() {
               fullWidth
             />
             <Button
-              label="Save Pickup Draft"
+              label="Save pickup draft"
               onPress={saveCurrentDraft}
               variant="secondary"
               fullWidth

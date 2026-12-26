@@ -43,13 +43,13 @@ export class ErrorBoundary extends Component<Props, State> {
             Something went wrong
           </Text>
           <Text className="text-text-3 text-sm text-center mb-6">
-            The app hit an unexpected error. Your data has been saved offline where possible.
-            Try again, or restart the app if the problem continues.
+            Work you saved is still on this phone. Try again, or restart the app if this keeps happening.
           </Text>
           <TouchableOpacity
             onPress={this.handleReset}
             className="bg-green-500 rounded-xl px-6 py-3.5"
             activeOpacity={0.85}
+            accessibilityRole="button"
           >
             <Text className="text-white font-bold">Try Again</Text>
           </TouchableOpacity>

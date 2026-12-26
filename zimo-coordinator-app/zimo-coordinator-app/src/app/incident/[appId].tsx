@@ -21,9 +21,9 @@ const INCIDENT_TYPES = [
 ] as const;
 
 const SEVERITIES = [
-  { value: 'low', label: 'Low', color: '#8896A7', bg: '#F5F7FA' },
-  { value: 'medium', label: 'Medium', color: '#F4B400', bg: '#FEF9E7' },
-  { value: 'high_critical', label: 'High / Critical', color: '#EF4444', bg: '#FEF2F2' },
+  { value: 'low', label: 'Low', color: '#5B6778', bg: '#F5F7FA' },
+  { value: 'medium', label: 'Medium', color: '#8A6100', bg: '#FEF9E7' },
+  { value: 'high_critical', label: 'High / Critical', color: '#C62828', bg: '#FEF2F2' },
 ] as const;
 
 type Severity = 'low' | 'medium' | 'high_critical';
@@ -44,8 +44,8 @@ export default function IncidentReportScreen() {
       Alert.alert('Required', 'Please select an incident type.');
       return;
     }
-    if (description.length < 10) {
-      Alert.alert('Required', 'Description must be at least 10 characters.');
+    if (description.trim().length < 10) {
+      Alert.alert('Required', 'Describe the incident in at least 10 characters.');
       return;
     }
 
@@ -55,16 +55,16 @@ export default function IncidentReportScreen() {
         incidentType,
         severity,
         incidentDateTime: new Date().toISOString(),
-        description,
-        actionTaken: actionTaken || undefined,
+        description: description.trim(),
+        actionTaken: actionTaken.trim() || undefined,
       });
 
       const isHighCritical = severity === 'high_critical';
       Alert.alert(
         'Saved on this device',
         isHighCritical
-          ? 'This high-severity incident is saved and will be sent for escalation when sync succeeds.'
-          : 'This incident is saved and will be sent when sync succeeds.',
+          ? 'It goes to your supervisor as soon as the phone has a network.'
+          : 'It sends as soon as the phone has a network.',
         [{ text: 'OK', onPress: () => router.back() }]
       );
     } catch (err) {
@@ -79,7 +79,7 @@ export default function IncidentReportScreen() {
       <Stack.Screen
         options={{
           headerShown: true,
-          title: 'Report Incident',
+          title: 'Report incident',
           headerStyle: { backgroundColor: '#0D7A3D' },
           headerTintColor: '#fff',
           headerTitleStyle: { fontFamily: FACE.bold, color: '#fff' },
@@ -90,12 +90,14 @@ export default function IncidentReportScreen() {
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {/* Incident Type */}
         <Card className="mb-4">
-          <Text className="font-bold text-text mb-3">Incident Type *</Text>
+          <Text className="font-bold text-text mb-3" accessibilityRole="header">What happened? *</Text>
           {INCIDENT_TYPES.map((type) => (
             <TouchableOpacity
               key={type}
               onPress={() => setIncidentType(type)}
-              className="flex-row items-center py-3 border-b border-border"
+              accessibilityRole="radio"
+              accessibilityState={{ checked: incidentType === type }}
+              className="flex-row items-center py-3 border-b border-border min-h-[48px]"
             >
               <View
                 className={`w-5 h-5 rounded-full border-2 mr-3 items-center justify-center ${
@@ -113,13 +115,16 @@ export default function IncidentReportScreen() {
 
         {/* Severity */}
         <Card className="mb-4">
-          <Text className="font-bold text-text mb-3">Severity *</Text>
+          <Text className="font-bold text-text mb-3" accessibilityRole="header">How serious? *</Text>
           <View className="flex-row gap-2">
             {SEVERITIES.map((s) => (
               <TouchableOpacity
                 key={s.value}
                 onPress={() => setSeverity(s.value)}
-                className="flex-1 py-3 rounded-xl items-center border-2"
+                accessibilityRole="radio"
+                accessibilityLabel={`Severity ${s.label}`}
+                accessibilityState={{ checked: severity === s.value }}
+                className="flex-1 py-3 rounded-xl items-center border-2 min-h-[48px] justify-center"
                 style={{
                   borderColor: severity === s.value ? s.color : '#E8EDF3',
                   backgroundColor: severity === s.value ? s.bg : '#fff',
@@ -127,7 +132,7 @@ export default function IncidentReportScreen() {
               >
                 <Text
                   className="text-xs font-semibold"
-                  style={{ color: severity === s.value ? s.color : '#8896A7' }}
+                  style={{ color: severity === s.value ? s.color : '#5B6778' }}
                 >
                   {s.label}
                 </Text>
@@ -137,7 +142,7 @@ export default function IncidentReportScreen() {
           {severity === 'high_critical' && (
             <View className="mt-3 bg-red-50 rounded-xl p-3">
               <Text className="text-red-500 text-xs font-medium">
-                ⚠️ High / Critical incidents are escalated to your supervisor immediately.
+                Sent to your supervisor as soon as it syncs.
               </Text>
             </View>
           )}
@@ -147,7 +152,7 @@ export default function IncidentReportScreen() {
         <Card className="mb-4">
           <Input
             label="Description *"
-            placeholder="Describe the incident in detail (min 10 characters)..."
+            placeholder="What you saw, where on the farm, and when"
             value={description}
             onChangeText={setDescription}
             multiline
@@ -155,14 +160,17 @@ export default function IncidentReportScreen() {
             textAlignVertical="top"
             style={{ minHeight: 100 }}
           />
-          <Text className="text-xs text-text-3 mt-1 text-right">{description.length} chars</Text>
+          {/* The minimum, counted down — "23 chars" said nothing about what was needed. */}
+          <Text className="text-xs text-text-3 mt-1 text-right">
+            {description.trim().length < 10 ? `${10 - description.trim().length} more characters needed` : `${description.length} characters`}
+          </Text>
         </Card>
 
         {/* Action taken */}
         <Card className="mb-6">
           <Input
-            label="Immediate Action Taken (optional)"
-            placeholder="Describe any action you have already taken..."
+            label="Action already taken (optional)"
+            placeholder="What has been done about it so far"
             value={actionTaken}
             onChangeText={setActionTaken}
             multiline
@@ -172,10 +180,10 @@ export default function IncidentReportScreen() {
         </Card>
 
         <Button
-          label={loading ? 'Submitting...' : 'Submit Incident Report'}
+          label="Save incident report"
           onPress={submit}
           loading={loading}
-          disabled={!incidentType || description.length < 10}
+          disabled={!incidentType || description.trim().length < 10}
           fullWidth
           variant={severity === 'high_critical' ? 'danger' : 'primary'}
         />

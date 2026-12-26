@@ -8,8 +8,8 @@ import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { farmsApi } from '@/services/api';
 import { useAuthStore } from '@/store/auth.store';
-import { useOfflineStore } from '@/store/offline.store';
-import { Card, StatusBadge, LoadingSpinner, ErrorMessage, SectionHeader, ProgressBar } from '@/components/ui';
+import { useMyQueue, useOfflineStore } from '@/store/offline.store';
+import { Card, StatusBadge, LoadingSpinner, ErrorMessage, SectionHeader } from '@/components/ui';
 import type { FarmRegistration } from '@/types';
 
 /*
@@ -39,8 +39,12 @@ function StatPill({ label, value, colour = '#FFFFFF' }: {
   colour?: string;
 }) {
   return (
-    <View className="bg-white/10 rounded-xl px-4 py-3 mr-2.5 min-w-[104px]">
-      <Text className="text-white/60 text-xs" numberOfLines={1}>{label}</Text>
+    <View
+      className="bg-white/10 rounded-xl px-4 py-3 mr-2.5 min-w-[104px]"
+      accessible
+      accessibilityLabel={`${label}: ${value}`}
+    >
+      <Text className="text-white/80 text-xs" numberOfLines={1}>{label}</Text>
       <Text className="text-xl font-bold mt-0.5" style={{ color: colour }}>{value}</Text>
     </View>
   );
@@ -58,28 +62,41 @@ function QuickAction({ icon, label, tone, onPress }: {
     amber: 'bg-yellow-500',
     red: 'bg-red-500',
   } as const;
+  /* White on amber is 1.9:1. Amber carries dark text instead. */
+  const textTone = tone === 'amber' ? 'text-text' : 'text-white';
 
   return (
     <TouchableOpacity
       onPress={onPress}
       activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={label}
       className={`${tones[tone]} rounded-2xl px-3 py-4 flex-1 flex-row items-center`}
     >
       <View className="mr-2">{icon}</View>
-      <Text className="text-white font-semibold text-sm flex-1" numberOfLines={2}>
+      <Text className={`${textTone} font-semibold text-sm flex-1`} numberOfLines={2}>
         {label}
       </Text>
     </TouchableOpacity>
   );
 }
 
+/*
+  No progress bar. It used to read 0, 50 or 100% from the status alone —
+  "50% complete" on a farm with one step of eight done, or seven. The list
+  does not carry the steps, so the status badge is the whole truth here and
+  the farm screen shows the real count.
+*/
 function FarmCard({ farm, onPress }: { farm: FarmRegistration; onPress: () => void }) {
-  const completion = farm.status === 'verified' ? 100 : farm.status === 'reviewing' ? 50 : 0;
-
   return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.8}>
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={`${farm.farmName}, ${farm.name}`}
+    >
       <Card className="mb-3">
-        <View className="flex-row items-start justify-between mb-2">
+        <View className="flex-row items-start justify-between">
           <View className="flex-1 mr-3">
             <Text className="font-bold text-text" numberOfLines={1}>{farm.farmName}</Text>
             {/*
@@ -95,8 +112,6 @@ function FarmCard({ farm, onPress }: { farm: FarmRegistration; onPress: () => vo
           </View>
           <StatusBadge status={farm.status} />
         </View>
-        <ProgressBar value={completion} max={100} />
-        <Text className="text-xs text-text-3 mt-1">{completion}% complete</Text>
       </Card>
     </TouchableOpacity>
   );
@@ -106,8 +121,8 @@ export default function DashboardScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const coordinator = useAuthStore((s) => s.coordinator);
-  const { queue, isSyncing, lastSyncAt } = useOfflineStore();
-  const pendingQueue = queue.filter((item) => item.status !== 'synced');
+  const { isSyncing, lastSyncAt } = useOfflineStore();
+  const { pending: pendingQueue } = useMyQueue();
 
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ['farms'],
@@ -126,7 +141,8 @@ export default function DashboardScreen() {
   const farms = data?.items ?? [];
   const verified = farms.filter((f) => f.status === 'verified').length;
   const inProgress = farms.filter((f) => ['reviewing', 'in_progress'].includes(f.status)).length;
-  const pending = farms.filter((f) => f.paymentStatus === 'paid' && f.status !== 'verified').length;
+  const awaitingVisit = farms.filter((f) => f.paymentStatus === 'paid' && f.status !== 'verified').length;
+  const flagged = farms.filter((f) => f.status === 'flagged').length;
   /*
     Today's work, derived from the caseload itself.
 
@@ -154,10 +170,10 @@ export default function DashboardScreen() {
       refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor="#0D7A3D" />}
     >
       <View className="bg-green-500 pb-5 px-5" style={{ paddingTop: insets.top + 16 }}>
-        <Text className="text-white/60 text-xs font-semibold tracking-wide">FIELD AGENT</Text>
-        <Text className="text-white text-xl font-bold mt-0.5">{coordinator?.name}</Text>
-        <Text className="text-white/70 text-xs mt-1">
-          {[coordinator?.lga, coordinator?.state].filter(Boolean).join(', ') || 'Unposted'}
+        <Text className="text-white/80 text-xs font-semibold tracking-wide">FIELD AGENT</Text>
+        <Text className="text-white text-xl font-bold mt-0.5" accessibilityRole="header">{coordinator?.name}</Text>
+        <Text className="text-white/80 text-xs mt-1">
+          {[coordinator?.lga, coordinator?.state].filter(Boolean).join(', ') || 'No area assigned yet'}
         </Text>
 
         {/*
@@ -166,13 +182,18 @@ export default function DashboardScreen() {
           nothing a coordinator has to remember.
         */}
         {pendingQueue.length > 0 && (
-          <View className="mt-3 flex-row items-center bg-white/20 rounded-xl px-3 py-2 self-start">
+          <TouchableOpacity
+            onPress={() => router.push('/(tabs)/tasks')}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            className="mt-3 flex-row items-center bg-white/20 rounded-xl px-3 py-2 self-start"
+          >
             <Text className="text-white text-xs font-medium">
               {isSyncing
-                ? '⟳ Syncing…'
-                : `${pendingQueue.length} saved here · will send when back online`}
+                ? 'Sending saved work…'
+                : `${pendingQueue.length} saved on this phone · sends when online`}
             </Text>
-          </View>
+          </TouchableOpacity>
         )}
 
         <ScrollView
@@ -180,38 +201,45 @@ export default function DashboardScreen() {
           showsHorizontalScrollIndicator={false}
           className="mt-4 -mx-5 px-5"
         >
+          {/*
+            "Outstanding" was every farm not yet verified — the same list as
+            "Still to do" below, and the sum of two of its neighbours.
+            Flagged replaces it: it is the one figure here that asks for
+            something to be done about it.
+          */}
           <StatPill label="Assigned" value={farms.length} />
+          <StatPill label="Awaiting visit" value={awaitingVisit} />
+          <StatPill label="In review" value={inProgress} colour="#FDEFC2" />
+          <StatPill label="Flagged" value={flagged} colour={flagged ? '#FFD4D4' : '#FFFFFF'} />
           <StatPill label="Verified" value={verified} colour="#C3E6D1" />
-          <StatPill label="In progress" value={inProgress} colour="#FDEFC2" />
-          <StatPill label="Awaiting visit" value={pending} />
-          <StatPill label="Outstanding" value={unfinished.length} colour="#FDEFC2" />
         </ScrollView>
       </View>
 
       <View className="px-5 pt-5">
-        <Text className="font-bold text-text mb-3">Quick Actions</Text>
+        <Text className="font-bold text-text mb-3" accessibilityRole="header">Quick actions</Text>
         <View className="mb-6" style={{ gap: 10 }}>
           <View className="flex-row" style={{ gap: 10 }}>
-            <QuickAction icon={<Receipt size={20} weight="fill" color="#fff" />} label="My Farms" tone="green" onPress={go('/(tabs)/farms')} />
-            <QuickAction icon={<MapTrifold size={20} weight="fill" color="#fff" />} label="Farm Map" tone="dark" onPress={go('/map')} />
+            <QuickAction icon={<Receipt size={20} weight="fill" color="#fff" />} label="My farms" tone="green" onPress={go('/(tabs)/farms')} />
+            <QuickAction icon={<MapTrifold size={20} weight="fill" color="#fff" />} label="Farm map" tone="dark" onPress={go('/map')} />
           </View>
           <View className="flex-row" style={{ gap: 10 }}>
             {/*
-              Inspection opens the farm list, because an inspection is always
-              OF a farm and the list is where one is chosen. The prototype
-              does the same.
+              An inspection and an incident are always OF a farm, so these
+              open the farm list to choose one — in picking mode, so the
+              choice goes straight to the form instead of to the farm
+              screen, where the coordinator had to find the button again.
             */}
-            <QuickAction icon={<Leaf size={20} weight="fill" color="#fff" />} label="Inspection" tone="amber" onPress={go('/(tabs)/farms')} />
+            <QuickAction icon={<Leaf size={20} weight="fill" color="#1A2332" />} label="Inspection" tone="amber" onPress={go({ pathname: '/(tabs)/farms', params: { pick: 'inspection' } })} />
             <QuickAction icon={<WifiHigh size={20} weight="fill" color="#fff" />} label="Monitoring" tone="green" onPress={go('/(tabs)/monitor')} />
           </View>
           <View className="flex-row" style={{ gap: 10 }}>
             <QuickAction
               icon={<Siren size={20} weight="fill" color="#fff" />}
-              label="Report Incident"
+              label="Report incident"
               tone="red"
-              onPress={go('/(tabs)/farms')}
+              onPress={go({ pathname: '/(tabs)/farms', params: { pick: 'incident' } })}
             />
-            <QuickAction icon={<Package size={20} weight="fill" color="#fff" />} label="Harvest Pickup" tone="green" onPress={go('/harvest')} />
+            <QuickAction icon={<Package size={20} weight="fill" color="#fff" />} label="Harvest pickup" tone="green" onPress={go('/harvest')} />
           </View>
 
         </View>
@@ -227,6 +255,8 @@ export default function DashboardScreen() {
               <TouchableOpacity
                 key={farm.appId}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`${farm.farmName}, ${farm.status === 'reviewing' ? 'verification in progress' : 'not started'}`}
                 onPress={() => router.push(`/farm/${farm.appId}`)}
               >
                 <Card className="mb-3">
@@ -249,7 +279,7 @@ export default function DashboardScreen() {
         )}
 
         <SectionHeader
-          title="My Farms"
+          title="My farms"
           action="See all"
           onAction={() => router.push('/(tabs)/farms')}
         />
@@ -269,7 +299,7 @@ export default function DashboardScreen() {
 
         {lastSyncAt && (
           <Text className="text-xs text-text-3 text-center mt-4 mb-6">
-            Last synced: {new Date(lastSyncAt).toLocaleTimeString()}
+            Last synced {new Date(lastSyncAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
           </Text>
         )}
       </View>
