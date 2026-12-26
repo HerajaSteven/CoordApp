@@ -23,10 +23,10 @@ import { offlineSiteId } from '@/utils/offlineIds';
 import { useOfflineStore } from '@/store/offline.store';
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
-  pending:     { label: 'Pending',     color: '#8896A7', bg: '#F5F7FA' },
-  in_progress: { label: 'In Progress', color: '#F4B400', bg: '#FEF9E7' },
+  pending:     { label: 'Pending',     color: '#5B6778', bg: '#F5F7FA' },
+  in_progress: { label: 'In Progress', color: '#8A6100', bg: '#FEF9E7' },
   verified:    { label: 'Verified',    color: '#0D7A3D', bg: '#E8F5EE' },
-  flagged:     { label: 'Flagged',     color: '#EF4444', bg: '#FEF2F2' },
+  flagged:     { label: 'Flagged',     color: '#C62828', bg: '#FEF2F2' },
 };
 
 const createSiteSchema = z.object({
@@ -47,7 +47,7 @@ function SiteCard({ site, onPress, onVerify, syncStatus }: {
 
   return (
     <Card className="mb-3">
-      <TouchableOpacity onPress={onPress} activeOpacity={0.8}>
+      <TouchableOpacity accessibilityRole="button" onPress={onPress} activeOpacity={0.8}>
         <View className="flex-row items-center justify-between mb-1">
           <View className="flex-row items-center flex-1 mr-3">
             <Text className="text-2xl mr-2">📍</Text>
@@ -75,10 +75,10 @@ function SiteCard({ site, onPress, onVerify, syncStatus }: {
             <ProgressBar value={units.verified} max={units.total} />
           </View>
         ) : (
-          <Text className="text-xs text-yellow-500 font-medium mt-2">No units added yet — tap to add</Text>
+          <Text className="text-xs text-yellow-700 font-medium mt-2">No units added yet — tap to add</Text>
         )}
       </TouchableOpacity>
-      <TouchableOpacity onPress={onVerify} className="mt-3 pt-3 border-t border-border">
+      <TouchableOpacity accessibilityRole="button" onPress={onVerify} className="mt-3 pt-3 border-t border-border">
         <Text className="text-sm text-green-500 font-semibold">Boundary walk & full site verification →</Text>
       </TouchableOpacity>
     </Card>
@@ -147,8 +147,8 @@ function AddSiteModal({
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
       <View className="flex-1 bg-bg">
         <View className="flex-row items-center justify-between px-5 pb-4 bg-white border-b border-border" style={{ paddingTop: insets.top + 8 }}>
-          <Text className="text-lg font-bold text-text">Add New Site</Text>
-          <TouchableOpacity onPress={onClose}>
+          <Text className="text-lg font-bold text-text" accessibilityRole="header">Add a site</Text>
+          <TouchableOpacity accessibilityRole="button" onPress={onClose}>
             <Text className="text-green-500 font-medium">Cancel</Text>
           </TouchableOpacity>
         </View>
@@ -164,7 +164,7 @@ function AddSiteModal({
               name="label"
               render={({ field: { onChange, value } }) => (
                 <Input
-                  label="Site Name *"
+                  label="Site name *"
                   placeholder='e.g. "Orolu Pond Cluster" or "North Field"'
                   value={value}
                   onChangeText={onChange}
@@ -309,7 +309,7 @@ export default function SitesScreen() {
       <Stack.Screen
         options={{
           headerShown: true,
-          title: 'Farm Sites',
+          title: 'Farm sites',
           headerStyle: { backgroundColor: '#0D7A3D' },
           headerTintColor: '#fff',
           headerTitleStyle: { fontFamily: FACE.bold, color: '#fff' },

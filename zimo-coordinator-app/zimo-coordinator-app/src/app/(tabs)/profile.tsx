@@ -8,14 +8,15 @@ import {
   PixelRatio,
   useWindowDimensions,
 } from 'react-native';
-import { ArrowsClockwise, Camera, ClipboardText, Info, MapPin, Ruler } from 'phosphor-react-native';
+import Constants from 'expo-constants';
+import { ArrowsClockwise, Camera, Info, MapPin, Ruler } from 'phosphor-react-native';
 import { Text } from '@/components/ui/typography';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '@/store/auth.store';
-import { useOfflineStore } from '@/store/offline.store';
+import { useMyQueue } from '@/store/offline.store';
 import { useSettingsStore } from '@/store/settings.store';
-import { Card, InfoRow, Divider, Button } from '@/components/ui';
+import { Card, InfoRow, Divider, Button, statusLabel } from '@/components/ui';
 import { HerajaMark } from '@/components/ui/HerajaMark';
 
 function SettingRow({ icon, label, onPress, danger = false, right }: {
@@ -31,6 +32,7 @@ function SettingRow({ icon, label, onPress, danger = false, right }: {
       className="flex-row items-center py-3.5"
       activeOpacity={onPress ? 0.7 : 1}
       disabled={!onPress && !right}
+      accessibilityRole={onPress ? 'button' : undefined}
     >
       <View className="w-8 items-center">{icon}</View>
       <Text className={`flex-1 text-sm font-medium ml-2 ${danger ? 'text-red-500' : 'text-text'}`}>
@@ -48,21 +50,32 @@ export default function ProfileScreen() {
   const router = useRouter();
   const coordinator = useAuthStore((s) => s.coordinator);
   const logout = useAuthStore((s) => s.logout);
-  const { queue, sync } = useOfflineStore();
+  const { pending } = useMyQueue();
+  /* From the build, not a literal that said 1.0.0 whatever was installed. */
+  const version = Constants.expoConfig?.version ?? '—';
   const superAdminManualCoordinatesEnabled = useSettingsStore((s) => s.superAdminManualCoordinatesEnabled);
   const setSuperAdminManualCoordinatesEnabled = useSettingsStore((s) => s.setSuperAdminManualCoordinatesEnabled);
   const superAdminGalleryEvidenceEnabled = useSettingsStore((s) => s.superAdminGalleryEvidenceEnabled);
   const setSuperAdminGalleryEvidenceEnabled = useSettingsStore((s) => s.setSuperAdminGalleryEvidenceEnabled);
   const isSuperAdmin = coordinator?.role === 'SuperAdmin';
 
+  /*
+    SAY WHAT STAYS BEHIND. Signing out keeps unsent work on the phone and
+    sends it when this coordinator signs in again — never under anyone
+    else's account. Somebody handing the phone over needs to know that
+    their work has not gone yet.
+  */
   const handleLogout = () => {
+    const waiting = pending.length;
     Alert.alert(
-      'Sign Out',
-      'Are you sure you want to sign out?',
+      'Sign out?',
+      waiting
+        ? `${waiting} item${waiting === 1 ? ' has' : 's have'} not been sent yet. ${waiting === 1 ? 'It stays' : 'They stay'} on this phone and ${waiting === 1 ? 'sends' : 'send'} when you sign in again. Sync first if you can.`
+        : 'You will need your password to sign in again.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Sign Out',
+          text: 'Sign out',
           style: 'destructive',
           onPress: async () => {
             await logout();
@@ -77,13 +90,13 @@ export default function ProfileScreen() {
     <ScrollView className="flex-1 bg-bg">
       {/* Header */}
       <View className="bg-green-500 pb-8 px-5 items-center" style={{ paddingTop: insets.top + 16 }}>
-        <View className="w-20 h-20 bg-white/20 rounded-full items-center justify-center mb-3">
+        <View className="w-20 h-20 bg-white/20 rounded-full items-center justify-center mb-3" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Text className="text-white text-3xl font-bold">
             {coordinator?.name?.split(' ').map((n) => n[0]).join('').slice(0, 2) ?? 'FC'}
           </Text>
         </View>
-        <Text className="text-white text-xl font-bold">{coordinator?.name}</Text>
-        <Text className="text-white/70 text-sm mt-0.5">{coordinator?.coordinatorId}</Text>
+        <Text className="text-white text-xl font-bold" accessibilityRole="header">{coordinator?.name}</Text>
+        <Text className="text-white/80 text-sm mt-0.5">{coordinator?.coordinatorId}</Text>
         <View className="bg-white/20 rounded-full px-3 py-1 mt-2">
           <Text className="text-white text-xs font-medium">{coordinator?.role}</Text>
         </View>
@@ -92,18 +105,18 @@ export default function ProfileScreen() {
       <View className="px-5 -mt-4">
         {/* Coordinator details */}
         <Card className="mb-4">
-          <Text className="font-bold text-text mb-3">Coordinator Details</Text>
+          <Text className="font-bold text-text mb-3" accessibilityRole="header">Your details</Text>
           <InfoRow label="Email" value={coordinator?.email ?? ''} />
           <InfoRow label="Phone" value={coordinator?.phone ?? ''} />
           <InfoRow label="State" value={coordinator?.state ?? ''} />
           <InfoRow label="LGA" value={coordinator?.lga ?? ''} />
           <InfoRow label="Organization" value={coordinator?.organizationSlug ?? ''} />
-          <InfoRow label="Status" value={coordinator?.status ?? ''} />
+          <InfoRow label="Status" value={statusLabel(coordinator?.status ?? '')} />
         </Card>
 
         {/* App settings */}
         <Card className="mb-4">
-          <Text className="font-bold text-text mb-2">Settings</Text>
+          <Text className="font-bold text-text mb-2" accessibilityRole="header">Settings</Text>
           <Divider className="mb-2" />
           {isSuperAdmin && (
             <>
@@ -113,6 +126,7 @@ export default function ProfileScreen() {
                 right={
                   <Switch
                     value={superAdminManualCoordinatesEnabled}
+                    accessibilityLabel="Default to manual coordinate entry"
                     onValueChange={setSuperAdminManualCoordinatesEnabled}
                     trackColor={{ false: '#D1D5DB', true: '#86EFAC' }}
                     thumbColor={superAdminManualCoordinatesEnabled ? '#0D7A3D' : '#F3F4F6'}
@@ -120,7 +134,7 @@ export default function ProfileScreen() {
                 }
               />
               <Text className="text-xs text-text-3 mb-2 ml-10">
-                Keep manual coordinate input enabled for weeks, then switch off anytime to return to live GPS capture.
+                Type coordinates instead of capturing live GPS. Switch off to go back to GPS.
               </Text>
               <Divider />
               <SettingRow
@@ -129,6 +143,7 @@ export default function ProfileScreen() {
                 right={
                   <Switch
                     value={superAdminGalleryEvidenceEnabled}
+                    accessibilityLabel="Use gallery upload for verification photos"
                     onValueChange={setSuperAdminGalleryEvidenceEnabled}
                     trackColor={{ false: '#D1D5DB', true: '#86EFAC' }}
                     thumbColor={superAdminGalleryEvidenceEnabled ? '#0D7A3D' : '#F3F4F6'}
@@ -136,7 +151,7 @@ export default function ProfileScreen() {
                 }
               />
               <Text className="text-xs text-text-3 mb-2 ml-10">
-                When enabled, photo steps use gallery upload by default instead of opening live camera capture.
+                Photo steps open the gallery instead of the camera.
               </Text>
               <Divider />
             </>
@@ -147,15 +162,16 @@ export default function ProfileScreen() {
           */}
           <SettingRow
             icon={<ArrowsClockwise size={20} weight="fill" color="#6b7280" />}
-            label="Offline queue"
+            label="Unsent work"
+            onPress={() => router.push('/(tabs)/tasks')}
             right={
               <Text className="text-text-3 text-sm">
-                {queue.length === 0 ? 'Empty' : `${queue.length} waiting`}
+                {pending.length === 0 ? 'None' : `${pending.length} waiting`}
               </Text>
             }
           />
           <Divider />
-          <SettingRow icon={<Info size={20} weight="fill" color="#6b7280" />} label="App Version" right={<Text className="text-text-3 text-sm">1.0.0</Text>} />
+          <SettingRow icon={<Info size={20} weight="fill" color="#6b7280" />} label="App version" right={<Text className="text-text-3 text-sm">{version}</Text>} />
           <Divider />
           {/*
             "The app looks zoomed out" is a report nobody can act on from a
@@ -183,18 +199,17 @@ export default function ProfileScreen() {
               </Text>
             }
           />
-          <Divider />
-          <SettingRow icon={<ClipboardText size={20} weight="fill" color="#6b7280" />} label="Clear Cache" onPress={() => {
-            Alert.alert('Clear Cache', 'This clears downloaded data. Pending offline data will not be affected.', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Clear', onPress: () => {} },
-            ]);
-          }} />
+          {/*
+            "Clear Cache" was here and did nothing: its Clear button had an
+            empty handler. Gone rather than wired up — the cache is what
+            lets this app work with no signal, and clearing it in a field
+            would leave a coordinator with no farms to open.
+          */}
         </Card>
 
         {/* Logout */}
         <Button
-          label="Sign Out"
+          label="Sign out"
           onPress={handleLogout}
           variant="danger"
           fullWidth

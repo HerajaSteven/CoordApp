@@ -59,10 +59,10 @@ const FOCUS_SUGGESTIONS: Record<UnitType, string[]> = {
 };
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
-  pending:     { label: 'Pending',     color: '#8896A7', bg: '#F5F7FA' },
-  in_progress: { label: 'In Progress', color: '#F4B400', bg: '#FEF9E7' },
+  pending:     { label: 'Pending',     color: '#5B6778', bg: '#F5F7FA' },
+  in_progress: { label: 'In Progress', color: '#8A6100', bg: '#FEF9E7' },
   verified:    { label: 'Verified',    color: '#0D7A3D', bg: '#E8F5EE' },
-  flagged:     { label: 'Flagged',     color: '#EF4444', bg: '#FEF2F2' },
+  flagged:     { label: 'Flagged',     color: '#C62828', bg: '#FEF2F2' },
 };
 
 const createUnitSchema = z.object({
@@ -83,7 +83,7 @@ function UnitCard({ unit, onPress, syncStatus }: {
   const typeInfo = UNIT_TYPES.find((t) => t.value === unit.unitType);
 
   return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.8}>
+    <TouchableOpacity accessibilityRole="button" onPress={onPress} activeOpacity={0.8}>
       <Card className="mb-3">
         <View className="flex-row items-center justify-between mb-1">
           <View className="flex-row items-center flex-1 mr-3">
@@ -181,8 +181,8 @@ function AddUnitModal({
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
       <View className="flex-1 bg-bg">
         <View className="flex-row items-center justify-between px-5 pb-4 bg-white border-b border-border" style={{ paddingTop: insets.top + 8 }}>
-          <Text className="text-lg font-bold text-text">Add New Unit</Text>
-          <TouchableOpacity onPress={onClose}>
+          <Text className="text-lg font-bold text-text" accessibilityRole="header">Add a unit</Text>
+          <TouchableOpacity accessibilityRole="button" onPress={onClose}>
             <Text className="text-green-500 font-medium">Cancel</Text>
           </TouchableOpacity>
         </View>
@@ -193,7 +193,8 @@ function AddUnitModal({
             <Text className="font-bold text-text mb-3">Unit Type *</Text>
             <View className="flex-row flex-wrap gap-2">
               {UNIT_TYPES.map((t) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="radio"
+                  accessibilityState={{ checked: selectedType === t.value }}
                   key={t.value}
                   onPress={() => { setValue('unitType', t.value); setValue('primaryFocus', ''); }}
                   className="flex-row items-center px-3 py-2 rounded-xl border"
@@ -205,7 +206,7 @@ function AddUnitModal({
                   <Text className="mr-1.5">{t.icon}</Text>
                   <Text
                     className="text-xs font-medium"
-                    style={{ color: selectedType === t.value ? '#0D7A3D' : '#8896A7' }}
+                    style={{ color: selectedType === t.value ? '#0D7A3D' : '#5B6778' }}
                   >
                     {t.label}
                   </Text>
@@ -221,7 +222,7 @@ function AddUnitModal({
               name="label"
               render={({ field: { onChange, value } }) => (
                 <Input
-                  label="Unit Label / Name *"
+                  label="Unit name *"
                   placeholder='e.g. "Pond 1 - North Corner"'
                   value={value}
                   onChangeText={onChange}
@@ -242,7 +243,8 @@ function AddUnitModal({
             {suggestions.length > 0 && (
               <View className="flex-row flex-wrap gap-2 mb-3">
                 {suggestions.map((s) => (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="radio"
+                    accessibilityState={{ checked: primaryFocus === s }}
                     key={s}
                     onPress={() => setValue('primaryFocus', s)}
                     className="px-3 py-1.5 rounded-full border"
@@ -253,7 +255,7 @@ function AddUnitModal({
                   >
                     <Text
                       className="text-xs font-medium"
-                      style={{ color: primaryFocus === s ? '#0D7A3D' : '#8896A7' }}
+                      style={{ color: primaryFocus === s ? '#0D7A3D' : '#5B6778' }}
                     >
                       {s}
                     </Text>
@@ -280,7 +282,7 @@ function AddUnitModal({
               name="secondaryFocus"
               render={({ field: { onChange, value } }) => (
                 <Input
-                  label="Secondary Focus (optional)"
+                  label="Secondary focus (optional)"
                   placeholder="e.g. a smaller side activity in this unit"
                   value={value ?? ''}
                   onChangeText={onChange}

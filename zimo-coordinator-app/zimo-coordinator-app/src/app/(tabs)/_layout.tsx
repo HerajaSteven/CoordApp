@@ -2,16 +2,27 @@ import React from 'react';
 import { Tabs } from 'expo-router';
 import { View } from 'react-native';
 import type { ReactNode } from 'react';
-import { ChartBar, CheckCircle, House, Plant, User } from 'phosphor-react-native';
+import { ArrowsClockwise, ChartBar, House, Plant, User } from 'phosphor-react-native';
 import { Text, scaled } from '@/components/ui/typography';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '@/store/auth.store';
+import { useMyQueue } from '@/store/offline.store';
 import { Redirect } from 'expo-router';
 
-function TabIcon({ focused, label, icon }: { focused: boolean; label: string; icon: ReactNode }) {
+function TabIcon({ focused, label, icon, count = 0 }: { focused: boolean; label: string; icon: ReactNode; count?: number }) {
   return (
     <View className="items-center justify-center pt-1">
-      <View>{icon}</View>
+      <View>
+        {icon}
+        {/* Unsent work, where the coordinator will look for it. */}
+        {count > 0 && (
+          <View className="absolute -top-1.5 -right-3 bg-red-500 rounded-full min-w-[18px] h-[18px] px-1 items-center justify-center">
+            <Text className="text-white text-[10px] font-bold" maxFontSizeMultiplier={1}>
+              {count > 99 ? '99+' : count}
+            </Text>
+          </View>
+        )}
+      </View>
       <Text
         className={`text-xs mt-0.5 ${focused ? 'text-green-500 font-semibold' : 'text-text-3'}`}
         numberOfLines={1}
@@ -25,6 +36,7 @@ function TabIcon({ focused, label, icon }: { focused: boolean; label: string; ic
 export default function TabsLayout() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const insets = useSafeAreaInsets();
+  const { pending } = useMyQueue();
   if (!isAuthenticated) return <Redirect href="/(auth)/login" />;
 
   // Tab bar must clear the system gesture/home indicator on every device
@@ -66,31 +78,37 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Home" icon={<House size={20} weight={focused ? "fill" : "regular"} color={focused ? "#22c55e" : "#9ca3af"} />} />,
+          tabBarAccessibilityLabel: 'Home',
+          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Home" icon={<House size={20} weight={focused ? "fill" : "regular"} color={focused ? "#0D7A3D" : "#5B6778"} />} />,
         }}
       />
       <Tabs.Screen
         name="farms"
         options={{
-          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Farms" icon={<Plant size={20} weight={focused ? "fill" : "regular"} color={focused ? "#22c55e" : "#9ca3af"} />} />,
+          tabBarAccessibilityLabel: 'Farms',
+          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Farms" icon={<Plant size={20} weight={focused ? "fill" : "regular"} color={focused ? "#0D7A3D" : "#5B6778"} />} />,
         }}
       />
       <Tabs.Screen
         name="monitor"
         options={{
-          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Monitor" icon={<ChartBar size={20} weight={focused ? "fill" : "regular"} color={focused ? "#22c55e" : "#9ca3af"} />} />,
+          tabBarAccessibilityLabel: 'Monitor',
+          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Monitor" icon={<ChartBar size={20} weight={focused ? "fill" : "regular"} color={focused ? "#0D7A3D" : "#5B6778"} />} />,
         }}
       />
       <Tabs.Screen
         name="tasks"
         options={{
-          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Tasks" icon={<CheckCircle size={20} weight={focused ? "fill" : "regular"} color={focused ? "#22c55e" : "#9ca3af"} />} />,
+          /* The screen is the offline queue; "Tasks" promised a to-do list. */
+          tabBarAccessibilityLabel: pending.length ? `Sync, ${pending.length} waiting to send` : 'Sync',
+          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Sync" count={pending.length} icon={<ArrowsClockwise size={20} weight={focused ? "fill" : "regular"} color={focused ? "#0D7A3D" : "#5B6778"} />} />,
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
-          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Profile" icon={<User size={20} weight={focused ? "fill" : "regular"} color={focused ? "#22c55e" : "#9ca3af"} />} />,
+          tabBarAccessibilityLabel: 'Profile',
+          tabBarIcon: ({ focused }) => <TabIcon focused={focused} label="Profile" icon={<User size={20} weight={focused ? "fill" : "regular"} color={focused ? "#0D7A3D" : "#5B6778"} />} />,
         }}
       />
     </Tabs>

@@ -7,23 +7,71 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   boundaryDraftKey,
   boundaryDraftMatchesQueuedWalk,
+  useMyQueue,
   useOfflineStore,
   type BoundaryWalkDraft,
 } from '@/store/offline.store';
 import { cacheOfflineReferenceData } from '@/store/offlineBootstrap';
 import { useAuthStore } from '@/store/auth.store';
 import { Card, Button, SectionHeader, Badge } from '@/components/ui';
-import type { OfflineQueueItem } from '@/types';
+import type { FarmRegistration, OfflineQueueItem, SyncCollection } from '@/types';
+
+/*
+  Said the way a coordinator would say it. This split the collection's
+  camelCase name — "boundary Walks", "gps Centers", "field Actions" — which
+  is the API's vocabulary, not theirs.
+*/
+const ACTIVITY_NAMES: Record<SyncCollection, string> = {
+  verificationSteps: 'Verification step',
+  fieldActions: 'Farm update',
+  photos: 'Photo',
+  documents: 'Document',
+  boundaryPoints: 'Boundary points',
+  boundaryWalks: 'Boundary walk',
+  gpsCenters: 'Farm location',
+  visits: 'Inspection',
+  incidents: 'Incident report',
+  sites: 'New site',
+  units: 'New unit',
+};
 
 function activityName(collection: string) {
-  return collection.replace(/([A-Z])/g, ' $1').trim();
+  return ACTIVITY_NAMES[collection as SyncCollection]
+    ?? collection.replace(/([A-Z])/g, ' $1').trim().replace(/^./, (c) => c.toUpperCase());
+}
+
+/** "cropHealth" → "Crop health". */
+function fieldName(key: string) {
+  return key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').trim().toLowerCase().replace(/^./, (c) => c.toUpperCase());
+}
+
+/*
+  What was saved, as label and value — not a JSON dump. Points and other
+  long lists are counted rather than printed: four hundred coordinates tell
+  a coordinator nothing a count does not.
+*/
+function readableValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (Array.isArray(value)) {
+    if (value.every((v) => typeof v === 'string' || typeof v === 'number')) return value.join(', ') || '—';
+    return `${value.length} item${value.length === 1 ? '' : 's'}`;
+  }
+  if (typeof value === 'object') return `${Object.keys(value).length} detail${Object.keys(value).length === 1 ? '' : 's'}`;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) return date.toLocaleString();
+  }
+  return String(value);
 }
 
 function ActivityDetails({
   item,
+  farmName,
   onClose,
 }: {
   item: OfflineQueueItem | null;
+  farmName: string | null;
   onClose: () => void;
 }) {
   return (
@@ -34,14 +82,20 @@ function ActivityDetails({
             <Text className="text-base font-bold text-text flex-1 mr-3">
               {item ? activityName(item.collection) : 'Activity details'}
             </Text>
-            <TouchableOpacity onPress={onClose} accessibilityRole="button" accessibilityLabel="Close activity details">
-              <Text className="text-text-3 text-lg">✕</Text>
+            <TouchableOpacity
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Text className="text-text-2 text-lg">✕</Text>
             </TouchableOpacity>
           </View>
           {item && (
             <ScrollView contentContainerStyle={{ padding: 20 }}>
-              <Text className="text-xs text-text-3">Farm / record ID</Text>
-              <Text className="text-sm text-text font-mono mt-1 mb-4">{item.appId}</Text>
+              <Text className="text-xs text-text-3">Farm</Text>
+              <Text className="text-sm text-text mt-1">{farmName ?? item.appId}</Text>
+              {farmName ? <Text className="text-xs text-text-3 font-mono mb-4">{item.appId}</Text> : <View className="mb-4" />}
 
               <View className="flex-row justify-between mb-4">
                 <View>
@@ -58,15 +112,22 @@ function ActivityDetails({
 
               {item.lastError && (
                 <View className="bg-red-50 rounded-xl p-3 mb-4">
-                  <Text className="text-xs font-semibold text-red-500 mb-1">Last sync error</Text>
+                  <Text className="text-xs font-semibold text-red-500 mb-1">Why it has not sent</Text>
                   <Text className="text-xs text-red-500">{item.lastError}</Text>
                 </View>
               )}
 
-              <Text className="text-xs text-text-3 mb-2">Saved data</Text>
-              <Text className="text-xs text-text font-mono bg-bg rounded-xl p-3">
-                {JSON.stringify(item.payload, null, 2) ?? '{}'}
-              </Text>
+              <Text className="text-xs text-text-3 mb-2">What was saved</Text>
+              <View className="bg-bg rounded-xl px-3">
+                {Object.entries(item.payload ?? {})
+                  .filter(([, value]) => value !== undefined)
+                  .map(([key, value]) => (
+                    <View key={key} className="flex-row justify-between py-2 border-b border-border">
+                      <Text className="text-xs text-text-3 mr-3">{fieldName(key)}</Text>
+                      <Text className="text-xs text-text flex-1 text-right">{readableValue(value)}</Text>
+                    </View>
+                  ))}
+              </View>
             </ScrollView>
           )}
         </View>
@@ -77,8 +138,8 @@ function ActivityDetails({
 
 export default function TasksScreen() {
   const insets = useSafeAreaInsets();
+  const { queue, pending: pendingItems, othersWaiting } = useMyQueue();
   const {
-    queue,
     boundaryDrafts,
     clearQueue,
     isSyncing,
@@ -90,8 +151,12 @@ export default function TasksScreen() {
   const queryClient = useQueryClient();
   const [isOnline, setIsOnline] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<OfflineQueueItem | null>(null);
-  const pendingItems = queue.filter((item) => item.status !== 'synced');
-  const syncedItems = queue.filter((item) => item.status === 'synced').slice(-20);
+  const syncedItems = queue.filter((item) => item.status === 'synced').slice(-20).reverse();
+
+  /* Names, from the farm list already saved for offline use. */
+  const cachedFarms = queryClient.getQueryData<{ data: { data: { items: FarmRegistration[] } } }>(['farms']);
+  const farmNames = new Map((cachedFarms?.data?.data?.items ?? []).map((farm) => [farm.appId, farm.farmName]));
+  const farmLabel = (appId: string) => farmNames.get(appId) ?? null;
 
   useEffect(() => {
     let active = true;
@@ -189,7 +254,7 @@ export default function TasksScreen() {
       : `${pendingItems.length} pending item${pendingItems.length === 1 ? '' : 's'} will be deleted permanently.`;
 
     Alert.alert(
-      'Clear Offline Queue',
+      'Delete unsent work?',
       `${detail}\n\nThis cannot be undone.`,
       [
         { text: 'Keep it', style: 'cancel' },
@@ -201,7 +266,7 @@ export default function TasksScreen() {
   return (
     <ScrollView className="flex-1 bg-bg">
       <View className="bg-white pb-4 px-5 border-b border-border mb-4" style={{ paddingTop: insets.top + 12 }}>
-        <Text className="text-xl font-bold text-text">Offline Sync</Text>
+        <Text className="text-xl font-bold text-text" accessibilityRole="header">Sync</Text>
         <Text className="text-text-3 text-sm mt-0.5">Work saved on this phone, waiting for a network</Text>
       </View>
 
@@ -209,7 +274,7 @@ export default function TasksScreen() {
         {/* Sync status card */}
         <Card className="mb-4">
           <View className="flex-row items-center justify-between mb-3">
-            <Text className="font-bold text-text">Sync Status</Text>
+            <Text className="font-bold text-text">Status</Text>
             <Badge
               label={
                 pendingCount > 0
@@ -228,21 +293,24 @@ export default function TasksScreen() {
             </Text>
           )}
 
-          <Text className={`text-xs font-semibold mb-2 ${isOnline ? 'text-green-600' : 'text-red-500'}`}>
+          <Text
+            className={`text-xs font-semibold mb-2 ${isOnline ? 'text-green-600' : 'text-red-500'}`}
+            accessibilityLiveRegion="polite"
+          >
             {isOnline ? 'Online' : 'Offline'}
           </Text>
           <Text className="text-xs text-text-3">
             {isSyncing
               ? 'Uploading saved work, then refreshing server data…'
               : pendingCount === 0
-                ? 'No pending work. Sync to refresh server data.'
+                ? 'Nothing waiting. Sync to download the latest farm data.'
                 : pendingItems.length === 0
-                  ? 'Boundary walks saved only on this phone have not been confirmed on the server.'
-                : 'These will send by themselves as soon as there is a network.'}
+                  ? 'These boundary walks are only on this phone. Queue them below to send.'
+                : 'These send by themselves as soon as there is a network.'}
           </Text>
 
           <Button
-            label={isSyncing ? 'Syncing...' : `Sync${pendingCount ? ` (${pendingCount})` : ''}`}
+            label={isSyncing ? 'Syncing…' : !isOnline ? 'Sync when online' : `Sync now${pendingCount ? ` (${pendingCount})` : ''}`}
             onPress={handleSync}
             loading={isSyncing}
             disabled={!isOnline || isSyncing}
@@ -252,7 +320,7 @@ export default function TasksScreen() {
 
           {pendingItems.length > 0 && (
             <Button
-              label="Clear Queue"
+              label="Delete unsent work"
               onPress={handleClear}
               variant="danger"
               fullWidth
@@ -260,34 +328,42 @@ export default function TasksScreen() {
               size="sm"
             />
           )}
+          {othersWaiting > 0 && (
+            <Text className="text-xs text-text-3 mt-3">
+              {othersWaiting} item{othersWaiting === 1 ? '' : 's'} saved by another coordinator on this phone
+              {othersWaiting === 1 ? ' sends' : ' send'} when they sign in.
+            </Text>
+          )}
         </Card>
 
         {/* Queue items */}
         {pendingItems.length > 0 && (
           <>
-            <SectionHeader title="Pending Items" />
+            <SectionHeader title="Waiting to send" />
             {pendingItems.map((item) => (
               <TouchableOpacity
                 key={item.clientId}
                 onPress={() => setSelectedActivity(item)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel={`View ${activityName(item.collection)} details for ${item.appId}`}
+                accessibilityLabel={`${activityName(item.collection)}, ${farmLabel(item.appId) ?? item.appId}`}
+                accessibilityHint="Shows what was saved"
               >
                 <Card className="mb-2">
                   <View className="flex-row items-center justify-between">
                     <View className="flex-1">
-                      <Text className="text-sm font-semibold text-text capitalize">
+                      <Text className="text-sm font-semibold text-text">
                         {activityName(item.collection)}
                       </Text>
-                      <Text className="text-xs text-text-3 font-mono mt-0.5">{item.appId}</Text>
-                      <Text className="text-xs text-text-3 mt-0.5">
-                        {new Date(item.createdAt).toLocaleString()}
+                      <Text className="text-xs text-text-2 mt-0.5" numberOfLines={1}>
+                        {farmLabel(item.appId) ?? item.appId}
                       </Text>
-                      <Text className="text-xs text-green-500 mt-1">Tap to view saved data</Text>
+                      <Text className="text-xs text-text-3 mt-0.5">
+                        Saved {new Date(item.createdAt).toLocaleString()}
+                      </Text>
                     </View>
                     <Badge
-                      label={item.status === 'failed' ? `Failed · ${item.attempts ?? 0}` : 'Pending'}
+                      label={item.status === 'failed' ? 'Not sent' : 'Waiting'}
                       variant={item.status === 'failed' ? 'red' : 'yellow'}
                     />
                   </View>
@@ -300,25 +376,27 @@ export default function TasksScreen() {
 
         {syncedItems.length > 0 && (
           <>
-            <SectionHeader title="Recently Synced" />
+            <SectionHeader title="Sent" />
             {syncedItems.map((item) => (
               <TouchableOpacity
                 key={item.clientId}
                 onPress={() => setSelectedActivity(item)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel={`View ${activityName(item.collection)} details for ${item.appId}`}
+                accessibilityLabel={`${activityName(item.collection)}, ${farmLabel(item.appId) ?? item.appId}`}
+                accessibilityHint="Shows what was saved"
               >
                 <Card className="mb-2">
                   <View className="flex-row items-center justify-between">
                     <View className="flex-1">
-                      <Text className="text-sm font-semibold text-text capitalize">
+                      <Text className="text-sm font-semibold text-text">
                         {activityName(item.collection)}
                       </Text>
-                      <Text className="text-xs text-text-3 font-mono mt-0.5">{item.appId}</Text>
-                      <Text className="text-xs text-green-500 mt-1">Tap to view saved data</Text>
+                      <Text className="text-xs text-text-2 mt-0.5" numberOfLines={1}>
+                        {farmLabel(item.appId) ?? item.appId}
+                      </Text>
                     </View>
-                    <Badge label="Synced" variant="green" />
+                    <Badge label="Sent" variant="green" />
                   </View>
                 </Card>
               </TouchableOpacity>
@@ -328,7 +406,7 @@ export default function TasksScreen() {
 
         {localBoundaryDrafts.length > 0 && (
           <>
-            <SectionHeader title="Boundary Walks Saved on Device" />
+            <SectionHeader title="Boundary walks on this phone" />
             {localBoundaryDrafts.map(([key, draft]) => {
               const separator = key.lastIndexOf('::');
               const appId = separator >= 0 ? key.slice(0, separator) : key;
@@ -341,7 +419,7 @@ export default function TasksScreen() {
                   <View className="flex-row items-center justify-between">
                     <View className="flex-1">
                       <Text className="text-sm font-semibold text-text">Boundary walk</Text>
-                      <Text className="text-xs text-text-3 font-mono mt-0.5">{appId}</Text>
+                      <Text className="text-xs text-text-2 mt-0.5" numberOfLines={1}>{farmLabel(appId) ?? appId}</Text>
                       {siteId ? (
                         <Text className="text-xs text-text-3 mt-0.5">Site: {siteId}</Text>
                       ) : unitId ? (
@@ -351,7 +429,7 @@ export default function TasksScreen() {
                         {draft.points.length} GPS points · {draft.endedAt ? 'awaiting upload' : 'unfinished walk'}
                       </Text>
                     </View>
-                    <Badge label="On device" variant="yellow" />
+                    <Badge label="On phone" variant="yellow" />
                   </View>
                   {draft.points.length >= 3 && (
                     <Button
@@ -370,13 +448,16 @@ export default function TasksScreen() {
 
         {pendingCount === 0 && (
           <Card className="items-center py-10 mt-2">
-            <Text className="text-4xl mb-3">🔄</Text>
-            <Text className="font-semibold text-text">Nothing to sync</Text>
-            <Text className="text-text-3 text-sm mt-1">All data has been synced to the server.</Text>
+            <Text className="font-semibold text-text">Everything is sent</Text>
+            <Text className="text-text-3 text-sm mt-1">Nothing is waiting on this phone.</Text>
           </Card>
         )}
       </View>
-      <ActivityDetails item={selectedActivity} onClose={() => setSelectedActivity(null)} />
+      <ActivityDetails
+        item={selectedActivity}
+        farmName={selectedActivity ? farmLabel(selectedActivity.appId) : null}
+        onClose={() => setSelectedActivity(null)}
+      />
     </ScrollView>
   );
 }

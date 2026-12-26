@@ -22,6 +22,7 @@ import {
   Divider,
   Badge,
   HeaderBackButton,
+  statusLabel,
 } from '@/components/ui';
 import { EvidenceGallery } from '@/components/EvidenceGallery';
 import { VerificationProgress } from '@/components/VerificationProgress';
@@ -55,6 +56,13 @@ function TimelineItem({ event }: { event: TimelineEvent }) {
     </View>
   );
 }
+
+/* 6.4531°N, 3.3958°E — signed coordinates get their hemisphere, not a minus sign under °N. */
+function formatCoordinates(lat: number, lng: number): string {
+  return `${Math.abs(lat).toFixed(4)}°${lat < 0 ? 'S' : 'N'}, ${Math.abs(lng).toFixed(4)}°${lng < 0 ? 'W' : 'E'}`;
+}
+
+const TAB_LABELS = { overview: 'Overview', verification: 'Verification', timeline: 'Timeline' } as const;
 
 export default function FarmDetailScreen() {
   const { appId } = useLocalSearchParams<{ appId: string }>();
@@ -109,15 +117,20 @@ export default function FarmDetailScreen() {
           <StatusBadge status={computed.verificationStatus} />
           <Text className="text-white/70 text-xs font-mono">{reg.appId}</Text>
         </View>
-        <Text className="text-white text-lg font-bold">{reg.farmName}</Text>
-        <Text className="text-white/70 text-sm">{reg.farmLocation}</Text>
+        <Text className="text-white text-lg font-bold" accessibilityRole="header">{reg.farmName}</Text>
+        <Text className="text-white/80 text-sm">{reg.farmLocation}</Text>
 
         <View className="mt-3">
           <View className="flex-row justify-between mb-1">
-            <Text className="text-white/70 text-xs">Verification Progress</Text>
+            <Text className="text-white/80 text-xs">Verification progress</Text>
             <Text className="text-white text-xs font-semibold">{profileCompletion}%</Text>
           </View>
-          <View className="h-2 bg-white/20 rounded-full overflow-hidden">
+          <View
+            className="h-2 bg-white/20 rounded-full overflow-hidden"
+            accessibilityRole="progressbar"
+            accessibilityLabel="Verification progress"
+            accessibilityValue={{ min: 0, max: 100, now: profileCompletion }}
+          >
             <View
               className="h-full bg-white rounded-full"
               style={{ width: `${profileCompletion}%` }}
@@ -127,17 +140,19 @@ export default function FarmDetailScreen() {
       </View>
 
       {/* Tab bar */}
-      <View className="flex-row bg-white border-b border-border">
+      <View className="flex-row bg-white border-b border-border" accessibilityRole="tablist">
         {(['overview', 'verification', 'timeline'] as const).map((tab) => (
           <TouchableOpacity
             key={tab}
             onPress={() => setActiveTab(tab)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === tab }}
             className={`flex-1 py-3 items-center border-b-2 ${
               activeTab === tab ? 'border-green-500' : 'border-transparent'
             }`}
           >
-            <Text className={`text-sm font-medium capitalize ${activeTab === tab ? 'text-green-500' : 'text-text-3'}`}>
-              {tab}
+            <Text className={`text-sm font-medium ${activeTab === tab ? 'text-green-500' : 'text-text-3'}`}>
+              {TAB_LABELS[tab]}
             </Text>
           </TouchableOpacity>
         ))}
@@ -169,36 +184,34 @@ export default function FarmDetailScreen() {
               <InfoRow label="Address" value={reg.address} />
               <InfoRow label="State" value={reg.state} />
               <InfoRow label="LGA" value={reg.lga} />
-              <InfoRow label="ID Type" value={reg.idType?.toUpperCase()} />
+              <InfoRow label="ID type" value={reg.idType?.toUpperCase()} />
             </Card>
 
             {/* Farm Details */}
             <Card className="mb-4">
-              <Text className="font-bold text-text mb-2">Farm Details</Text>
+              <Text className="font-bold text-text mb-2" accessibilityRole="header">Farm details</Text>
               <Divider className="mb-2" />
-              <InfoRow label="Farm Name" value={reg.farmName} />
+              <InfoRow label="Farm name" value={reg.farmName} />
               <InfoRow label="Location" value={reg.farmLocation} />
-              <InfoRow label="Size" value={`${reg.farmSize} ${reg.farmUnit}`} />
-              <InfoRow label="Farmer Type" value={reg.farmerType} />
-              <InfoRow label="Farm Type" value={reg.farmType.join(', ')} />
-              <InfoRow label="Payment" value={reg.paymentStatus} />
-              {ver?.gps?.centerLat && (
-                <InfoRow
-                  label="GPS"
-                  value={`${ver.gps.centerLat.toFixed(4)}°N, ${ver.gps.centerLng?.toFixed(4)}°E`}
-                />
+              <InfoRow label="Size" value={reg.farmSize ? `${reg.farmSize} ${reg.farmUnit ?? ''}`.trim() : ''} />
+              <InfoRow label="Farmer type" value={reg.farmerType} />
+              <InfoRow label="Farm type" value={reg.farmType.join(', ')} />
+              <InfoRow label="Payment" value={statusLabel(reg.paymentStatus ?? '')} />
+              {/* `!= null`: a latitude of 0 is on the equator, not missing. */}
+              {ver?.gps?.centerLat != null && ver.gps.centerLng != null && (
+                <InfoRow label="GPS" value={formatCoordinates(ver.gps.centerLat, ver.gps.centerLng)} />
               )}
               {/* `!= null`, not truthiness: an area of zero is a measurement
                   and `{0 && …}` renders a bare 0, which throws outside <Text>. */}
               {boundary?.areaHectares != null && (
-                <InfoRow label="Measured Area" value={`${boundary.areaHectares} ha`} />
+                <InfoRow label="Measured area" value={`${boundary.areaHectares} ha`} />
               )}
             </Card>
 
             {/* Boundary summary */}
             {boundary && (
               <Card className="mb-4">
-                <Text className="font-bold text-text mb-2">Boundary Walk</Text>
+                <Text className="font-bold text-text mb-2" accessibilityRole="header">Boundary walk</Text>
                 <Divider className="mb-2" />
                 <InfoRow label="Points" value={String(boundary.pointCount)} />
                 {boundary.areaHectares != null && <InfoRow label="Area" value={`${boundary.areaHectares} ha`} />}
@@ -213,7 +226,7 @@ export default function FarmDetailScreen() {
                   <InfoRow
                     label="Discrepancy"
                     value={`${boundary.areaDiscrepancyPct.toFixed(1)}%`}
-                    style={{ color: Math.abs(boundary.areaDiscrepancyPct) > 20 ? '#EF4444' : undefined }}
+                    style={{ color: Math.abs(boundary.areaDiscrepancyPct) > 20 ? '#C62828' : undefined }}
                   />
                 )}
 
@@ -228,7 +241,7 @@ export default function FarmDetailScreen() {
                 */}
                 {boundary.walkRejection && (
                   <View className="bg-yellow-50 rounded-xl p-3 mt-2">
-                    <Text className="text-yellow-500 font-semibold text-xs">
+                    <Text className="text-yellow-700 font-semibold text-xs">
                       ⚠️ This walk does not measure the farm
                     </Text>
                     <Text className="text-text text-xs mt-1">{boundary.walkRejection}</Text>
@@ -239,13 +252,13 @@ export default function FarmDetailScreen() {
 
             {/* Units summary card */}
             {data.computed.totalSites > 0 ? (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => router.push(`/sites/${appId}`)}
                 activeOpacity={0.8}
               >
                 <Card className="mb-4 border border-green-100 bg-green-50">
                   <View className="flex-row items-center justify-between mb-2">
-                    <Text className="font-bold text-green-500">🗺️ Farm Sites</Text>
+                    <Text className="font-bold text-green-500">Farm sites</Text>
                     <Text className="text-xs text-green-500 font-medium">Manage →</Text>
                   </View>
                   <Text className="text-text-3 text-sm mb-2">
@@ -255,15 +268,14 @@ export default function FarmDetailScreen() {
                 </Card>
               </TouchableOpacity>
             ) : (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => router.push(`/sites/${appId}`)}
                 activeOpacity={0.8}
               >
                 <Card className="mb-4 border-2 border-dashed border-green-200 bg-green-50 items-center py-5">
-                  <Text className="text-3xl mb-1">🗺️</Text>
-                  <Text className="font-semibold text-green-500">Add Farm Sites</Text>
+                  <Text className="font-semibold text-green-500">Add farm sites</Text>
                   <Text className="text-xs text-text-3 mt-0.5 text-center">
-                    Register site locations (e.g. pond clusters, plots)
+                    Ponds, plots or pens, each with its own location
                   </Text>
                 </Card>
               </TouchableOpacity>
@@ -271,34 +283,34 @@ export default function FarmDetailScreen() {
 
             {/* Action buttons */}
             <View className="flex-row gap-3 mb-4">
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => router.push(`/sites/${appId}`)}
                 className="flex-1 bg-green-500 rounded-2xl p-4 items-center"
                 activeOpacity={0.85}
               >
-                <Text className="text-white font-bold text-sm">🗺️ Manage Sites</Text>
+                <Text className="text-white font-bold text-sm">Manage sites</Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => router.push(`/inspection/${appId}`)}
                 className="bg-green-50 border border-green-100 rounded-2xl p-4 items-center"
                 activeOpacity={0.85}
                 style={{ minWidth: 90 }}
               >
-                <Text className="text-green-500 font-bold text-sm">🌱 Inspect</Text>
+                <Text className="text-green-500 font-bold text-sm">Inspect</Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 onPress={() => router.push(`/incident/${appId}`)}
                 className="bg-red-50 border border-red-100 rounded-2xl p-4 items-center"
                 activeOpacity={0.85}
                 style={{ minWidth: 90 }}
               >
-                <Text className="text-red-500 font-bold text-sm">⚠ Report</Text>
+                <Text className="text-red-500 font-bold text-sm">Report incident</Text>
               </TouchableOpacity>
             </View>
 
             {computed.verificationStatus === 'approved' && (
               <Card className="mb-4 bg-green-50 border border-green-100">
-                <Text className="text-green-500 font-bold text-center">✅ Verification Approved</Text>
+                <Text className="text-green-500 font-bold text-center">Verification approved</Text>
                 {ver?.approvedAt && (
                   <Text className="text-text-3 text-xs text-center mt-1">
                     {new Date(ver.approvedAt).toLocaleString()}
@@ -313,7 +325,7 @@ export default function FarmDetailScreen() {
         {activeTab === 'verification' && (
           <View>
             <Card className="mb-4">
-              <Text className="font-bold text-text mb-1">Verification Wizard</Text>
+              <Text className="font-bold text-text mb-1" accessibilityRole="header">Verification</Text>
               <VerificationProgress completedSteps={completedSteps} />
             </Card>
 
@@ -321,23 +333,27 @@ export default function FarmDetailScreen() {
               <Card className="mb-4">
                 <Text className="font-bold text-text mb-2">Identity</Text>
                 <Divider className="mb-2" />
-                <InfoRow label="Status" value={ver.identity.status} />
+                <InfoRow label="Status" value={statusLabel(ver.identity.status ?? '')} />
                 {ver.identity.confidence !== null && (
-                  <InfoRow label="Match Confidence" value={`${ver.identity.confidence}%`} />
+                  <InfoRow label="Match confidence" value={`${ver.identity.confidence}%`} />
                 )}
                 {ver.identity.mismatchReason && (
-                  <InfoRow label="Mismatch Reason" value={ver.identity.mismatchReason} />
+                  <InfoRow label="Mismatch reason" value={ver.identity.mismatchReason} />
                 )}
               </Card>
             )}
 
             {ver?.landOwnership?.ownershipType && (
               <Card className="mb-4">
-                <Text className="font-bold text-text mb-2">Land Ownership</Text>
+                <Text className="font-bold text-text mb-2" accessibilityRole="header">Land ownership</Text>
                 <Divider className="mb-2" />
                 <InfoRow label="Type" value={ver.landOwnership.ownershipType} />
-                <InfoRow label="Doc Ref" value={ver.landOwnership.docRef ?? ''} />
-                <InfoRow label="Active Dispute" value={ver.landOwnership.activeDispute ? 'Yes ⚠️' : 'No'} />
+                <InfoRow label="Document reference" value={ver.landOwnership.docRef ?? ''} />
+                <InfoRow
+                  label="Active dispute"
+                  value={ver.landOwnership.activeDispute ? 'Yes' : 'No'}
+                  style={ver.landOwnership.activeDispute ? { color: '#C62828' } : undefined}
+                />
               </Card>
             )}
 
@@ -401,15 +417,17 @@ export default function FarmDetailScreen() {
 
                 Alert.alert('Already submitted', 'This verification has been submitted. It can’t be changed while it is being reviewed.');
               }}
-              className={`rounded-2xl p-4 items-center ${canVerify ? 'bg-green-500' : 'bg-gray-300'}`}
+              className={`rounded-2xl p-4 items-center ${canVerify ? 'bg-green-500' : 'bg-gray-100'}`}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canVerify }}
             >
-              <Text className={`font-bold text-base ${canVerify ? 'text-white' : 'text-text-3'}`}>
+              <Text className={`font-bold text-base ${canVerify ? 'text-white' : 'text-text-2'}`}>
                 {!canVerify
-                  ? 'Submitted: Waiting for Review'
+                  ? 'Submitted · waiting for review'
                   : completedSteps.length === 0
-                    ? 'Start Verification'
-                    : `Continue Verification (${completedSteps.length} of ${STEPS.length} done)`}
+                    ? 'Start verification'
+                    : `Continue verification (${completedSteps.length} of ${STEPS.length} done)`}
               </Text>
             </TouchableOpacity>
           </View>

@@ -101,7 +101,7 @@ export function TextInput({
   maxFontSizeMultiplier,
   style,
   ...rest
-}: TextInputProps) {
+}: TextInputProps & { ref?: React.Ref<RNTextInput> }) {
   const { fontScale } = useWindowDimensions();
 
   return (

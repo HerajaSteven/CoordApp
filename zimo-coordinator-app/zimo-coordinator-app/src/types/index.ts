@@ -505,6 +505,14 @@ export interface OfflineQueueItem {
    * seconds forever, and the queue could only grow.
    */
   attempts?: number;
+  /**
+   * The coordinator who saved it. A phone can be handed from one
+   * coordinator to the next, and the queue outlives a sign-out: without
+   * this, the next person to sign in would upload the last one's
+   * incidents and boundary walks under their own name. Absent on items
+   * queued before it existed; those go with whoever is signed in.
+   */
+  ownerId?: string;
 }
 
 // ─── Map ──────────────────────────────────────────────────────────────────────

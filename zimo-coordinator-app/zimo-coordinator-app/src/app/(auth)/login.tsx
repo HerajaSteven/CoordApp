@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
   Alert,
+  type TextInput as RNTextInput,
 } from 'react-native';
 import { Text } from '@/components/ui/typography';
 import { useRouter } from 'expo-router';
@@ -18,8 +19,8 @@ import { HerajaMark } from '@/components/ui/HerajaMark';
 import { getErrorMessage, getLoginErrorMessage } from '@/utils/errors';
 
 const schema = z.object({
-  email: z.string().email('Enter a valid email address'),
-  password: z.string().min(1, 'Password is required'),
+  email: z.string().trim().email('Enter a valid email address'),
+  password: z.string().min(1, 'Enter your password'),
 });
 type FormData = z.infer<typeof schema>;
 
@@ -28,6 +29,12 @@ export default function LoginScreen() {
   const insets = useSafeAreaInsets();
   const login = useAuthStore((s) => s.login);
   const [loading, setLoading] = useState(false);
+  /*
+    On the form, not in an alert. An alert has to be dismissed before the
+    password can be retyped, and then the reason is gone from the screen.
+  */
+  const [problem, setProblem] = useState<string | null>(null);
+  const passwordRef = useRef<RNTextInput>(null);
 
   const { control, handleSubmit, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema),
@@ -36,11 +43,11 @@ export default function LoginScreen() {
 
   const onSubmit = async (data: FormData) => {
     setLoading(true);
+    setProblem(null);
     try {
-      await login(data.email, data.password);
+      await login(data.email.trim(), data.password);
     } catch (err: unknown) {
-      const msg = getLoginErrorMessage(err);
-      Alert.alert('Login Failed', msg);
+      setProblem(getLoginErrorMessage(err));
       setLoading(false);
       return;
     }
@@ -74,12 +81,16 @@ export default function LoginScreen() {
         <View className="flex-1 justify-center px-6 py-12">
           {/* Header */}
           <View className="items-center mb-10">
-            <View className="w-16 h-16 bg-green-500 rounded-2xl items-center justify-center mb-4">
+            <View
+              className="w-16 h-16 bg-green-500 rounded-2xl items-center justify-center mb-4"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
               <Text className="text-white text-3xl font-bold">ZC</Text>
             </View>
-            <Text className="text-2xl font-bold text-text">Zimo Field Coordinator</Text>
+            <Text className="text-2xl font-bold text-text" accessibilityRole="header">Zimo Field Coordinator</Text>
             <Text className="text-text-3 mt-1 text-center">
-              Sign in to access your assigned farms
+              Sign in to see your farms
             </Text>
           </View>
 
@@ -90,11 +101,16 @@ export default function LoginScreen() {
               name="email"
               render={({ field: { onChange, value, onBlur } }) => (
                 <Input
-                  label="Email Address"
+                  label="Email address"
                   placeholder="coordinator@example.com"
                   keyboardType="email-address"
                   autoCapitalize="none"
+                  autoCorrect={false}
                   autoComplete="email"
+                  textContentType="username"
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => passwordRef.current?.focus()}
                   value={value}
                   onChangeText={onChange}
                   onBlur={onBlur}
@@ -108,9 +124,13 @@ export default function LoginScreen() {
               name="password"
               render={({ field: { onChange, value, onBlur } }) => (
                 <Input
+                  ref={passwordRef}
                   label="Password"
-                  placeholder="Enter your password"
                   secureTextEntry
+                  autoComplete="current-password"
+                  textContentType="password"
+                  returnKeyType="go"
+                  onSubmitEditing={handleSubmit(onSubmit)}
                   value={value}
                   onChangeText={onChange}
                   onBlur={onBlur}
@@ -119,8 +139,14 @@ export default function LoginScreen() {
               )}
             />
 
+            {problem ? (
+              <View className="bg-red-50 rounded-xl px-3 py-2.5" accessibilityLiveRegion="assertive" accessibilityRole="alert">
+                <Text className="text-red-500 text-sm">{problem}</Text>
+              </View>
+            ) : null}
+
             <Button
-              label="Sign In"
+              label="Sign in"
               onPress={handleSubmit(onSubmit)}
               loading={loading}
               fullWidth
@@ -142,8 +168,7 @@ export default function LoginScreen() {
 
           {/* Footer */}
           <Text className="text-text-3 text-xs text-center mt-8">
-            Zimo Clan Field Verification System v1.0{'\n'}
-            Contact your supervisor if you need access.
+            No account? Ask your supervisor.
           </Text>
 
           {/*

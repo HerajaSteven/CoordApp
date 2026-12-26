@@ -1,14 +1,30 @@
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { MMKV } from 'react-native-mmkv';
 import { randomUUID } from 'expo-crypto';
 import { syncApi, uploadsApi } from '@/services/api';
 import { uploadCapturedFile } from '@/features/camera/platformFile';
+import { useAuthStore } from '@/store/auth.store';
 import type { OfflineQueueItem, SyncCollection } from '@/types';
 
 const storage = new MMKV({ id: 'offline-queue' });
 const QUEUE_KEY = 'queue';
 const BOUNDARY_DRAFTS_KEY = 'boundary-drafts';
 const LAST_SYNC_KEY = 'last-sync-at';
+
+function signedInCoordinator(): string | null {
+  return useAuthStore.getState().coordinator?.coordinatorId ?? null;
+}
+
+/**
+ * Whether a queued item is this coordinator's to see and send.
+ *
+ * Items queued before ownership was recorded have no owner and stay with
+ * whoever is signed in, which is how they behaved before.
+ */
+export function belongsTo(item: Pick<OfflineQueueItem, 'ownerId'>, coordinatorId: string | null): boolean {
+  return coordinatorId !== null && (item.ownerId === undefined || item.ownerId === coordinatorId);
+}
 
 export interface BoundaryDraftPoint {
   lat: number;
@@ -247,6 +263,7 @@ export const useOfflineStore = create<OfflineState>((set, get) => ({
       clientTimestamp: new Date().toISOString(),
       createdAt: Date.now(),
       status: 'pending',
+      ownerId: signedInCoordinator() ?? undefined,
     };
 
     /*
@@ -279,6 +296,8 @@ export const useOfflineStore = create<OfflineState>((set, get) => ({
             !(
               q.collection === collection
               && q.appId === appId
+              /* Never let one coordinator's save evict another's. */
+              && (q.ownerId === undefined || q.ownerId === item.ownerId)
               && unitOf(q.payload) === unitOf(payload)
               && (collection !== 'fieldActions' || q.payload?.action === payload.action)
               && (collection !== 'photos' || q.payload?.slotKey === payload.slotKey)
@@ -369,11 +388,15 @@ export const useOfflineStore = create<OfflineState>((set, get) => ({
   },
 
   sync: async (force = false) => {
+    const owner = signedInCoordinator();
+    if (owner === null) return { synced: 0, conflicts: 0, errors: 0 };
     recoverEndedBoundaryDrafts();
     const { queue, isSyncing } = get();
     const now = Date.now();
     const work = queue.filter((item) => {
       if (item.status === 'synced') return false;
+      /* Another coordinator's work waits for them to sign in again. */
+      if (!belongsTo(item, owner)) return false;
       if (item.status !== 'failed' || force || item.lastAttemptAt === undefined) return true;
       const delay = Math.min(5 * 60 * 1000, 1000 * 2 ** Math.min(item.attempts ?? 1, 8));
       return now - item.lastAttemptAt >= delay;
@@ -578,13 +601,33 @@ export const useOfflineStore = create<OfflineState>((set, get) => ({
   },
 
   clearQueue: () => {
-    const synced = get().queue.filter((item) => item.status === 'synced');
+    const owner = signedInCoordinator();
+    const synced = get().queue.filter((item) => item.status === 'synced' || !belongsTo(item, owner));
     saveQueue(synced);
     set({ queue: synced });
   },
 }));
 
+/**
+ * The queue as the signed-in coordinator should see it: their own work, and
+ * how many items another coordinator left on this phone.
+ */
+export function useMyQueue(): { queue: OfflineQueueItem[]; pending: OfflineQueueItem[]; othersWaiting: number } {
+  const coordinatorId = useAuthStore((s) => s.coordinator?.coordinatorId ?? null);
+  const all = useOfflineStore((s) => s.queue);
+  return useMemo(() => {
+    const queue = all.filter((item) => belongsTo(item, coordinatorId));
+    return {
+      queue,
+      pending: queue.filter((item) => item.status !== 'synced'),
+      othersWaiting: all.filter((item) => item.status !== 'synced' && !belongsTo(item, coordinatorId)).length,
+    };
+  }, [all, coordinatorId]);
+}
+
 function recoverEndedBoundaryDrafts(): void {
+  /* Queued with nobody signed in, a walk would belong to whoever is next. */
+  if (signedInCoordinator() === null) return;
   const { boundaryDrafts, queueBoundaryDraft } = useOfflineStore.getState();
   for (const [draftKey, draft] of Object.entries(boundaryDrafts)) {
     if (draft.endedAt != null && draft.points.length >= 3) {
