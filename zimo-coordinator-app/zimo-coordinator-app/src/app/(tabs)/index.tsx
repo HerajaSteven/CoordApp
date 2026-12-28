@@ -8,6 +8,7 @@ import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { farmsApi } from '@/services/api';
 import { useAuthStore } from '@/store/auth.store';
+import { SavedFarms, SignInAgain } from '@/components/OfflineStatus';
 import { useMyQueue, useOfflineStore } from '@/store/offline.store';
 import { Card, StatusBadge, LoadingSpinner, ErrorMessage, SectionHeader } from '@/components/ui';
 import type { FarmRegistration } from '@/types';
@@ -124,7 +125,7 @@ export default function DashboardScreen() {
   const { isSyncing, lastSyncAt } = useOfflineStore();
   const { pending: pendingQueue } = useMyQueue();
 
-  const { data, isLoading, isError, refetch, isRefetching } = useQuery({
+  const { data, isLoading, refetch, isRefetching } = useQuery({
     queryKey: ['farms'],
     queryFn: () => farmsApi.allPages({ limit: 100 }),
     select: (res) => res.data.data,
@@ -155,7 +156,7 @@ export default function DashboardScreen() {
   const go = (href: Href) => () => router.push(href);
 
   if (isLoading) return <LoadingSpinner />;
-  if (isError && !data) {
+  if (!data) {
     return (
       <ErrorMessage
         message="No saved farm list is available on this device. Connect once to download assigned farms for offline use."
@@ -216,6 +217,8 @@ export default function DashboardScreen() {
       </View>
 
       <View className="px-5 pt-5">
+        <SignInAgain />
+        <SavedFarms />
         <Text className="font-bold text-text mb-3" accessibilityRole="header">Quick actions</Text>
         <View className="mb-6" style={{ gap: 10 }}>
           <View className="flex-row" style={{ gap: 10 }}>

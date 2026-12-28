@@ -333,7 +333,7 @@ export default function HarvestPickupScreen() {
 
   if (farmsQuery.isLoading && !farmsQuery.data && drafts.length === 0) return <LoadingSpinner />;
 
-  if (farmsQuery.isError && !farmsQuery.data && drafts.length === 0) {
+  if (!farmsQuery.data && drafts.length === 0) {
     return (
       <View className="flex-1 bg-bg">
         <Stack.Screen options={{ title: 'Harvest pickup', headerShown: true }} />
@@ -390,7 +390,7 @@ export default function HarvestPickupScreen() {
           </Card>
         )}
 
-        {farmsQuery.isError && !farmsQuery.data && (
+        {!farmsQuery.isLoading && !farmsQuery.data && (
           <Card className="mb-4">
             <Text className="text-text-3 text-sm">
               No saved farm and cohort list is available on this device. Saved pickup drafts are still available above.
@@ -516,7 +516,7 @@ export default function HarvestPickupScreen() {
             </Text>
             {(driversQuery.data ?? []).length === 0 ? (
               <Text className="text-text-3 text-xs mb-2">
-                {driversQuery.isError && !driversQuery.data
+                {!driversQuery.isLoading && !driversQuery.data
                   ? 'No saved driver list is available on this device. Connect to download it for offline use.'
                   : 'No drivers are registered, so this pickup has no logistics weight.'}
               </Text>

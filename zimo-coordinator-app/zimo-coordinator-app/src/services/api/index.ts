@@ -7,6 +7,7 @@ import type {
   ClusterListResponse,
   CollectableFarm,
   Coordinator,
+  FarmForOffline,
   FarmProfile,
   FarmRegistration,
   FarmTypeCategory,
@@ -17,6 +18,7 @@ import type {
   MapConfig,
   OfflineQueueItem,
   PaginatedResponse,
+  SyncAnswer,
   TimelineEvent,
   VerificationRecord,
 } from '@/types';
@@ -90,6 +92,9 @@ export const farmsApi = {
   allPages: (params: FarmListParams = {}) => fetchAllFarms(params),
   profile: (appId: string) =>
     api.get<ApiResponse<FarmProfile>>(`/farms/${appId}/profile`),
+  /** Everything needed to work on the farm with no signal, in one answer. */
+  forOffline: (appId: string) =>
+    api.get<ApiResponse<FarmForOffline>>(`/farms/${appId}/offline`, { timeout: 60000 }),
 };
 
 // ─── Categories ───────────────────────────────────────────────────────────────
@@ -358,7 +363,7 @@ export const unitsApi = {
 // ─── Sync ─────────────────────────────────────────────────────────────────────
 export const syncApi = {
   batch: (items: OfflineQueueItem[]) =>
-    api.post('/sync/batch', { items }),
+    api.post<ApiResponse<SyncAnswer>>('/sync/batch', { items }, { timeout: 60000 }),
   status: (appId: string) =>
     api.get(`/sync/status/${appId}`),
 };

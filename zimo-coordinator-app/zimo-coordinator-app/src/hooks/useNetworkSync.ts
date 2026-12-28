@@ -1,107 +1,64 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
 import * as Network from 'expo-network';
-import { useQueryClient } from '@tanstack/react-query';
-import { useOfflineStore } from '@/store/offline.store';
-import { cacheOfflineReferenceData } from '@/store/offlineBootstrap';
+import { focusManager, onlineManager, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/auth.store';
+import { checkOnline, refreshSavedFarms, sendSavedWork, tryNow } from '@/store/fieldSync';
+
+const EVERY_MS = 10000;
 
 /**
- * Drains the offline queue by itself, which is the only way it should ever
- * be drained.
+ * Sends saved work and keeps the farms on the phone up to date, by itself.
  *
- * A coordinator may sync manually in the Sync Center; this background
- * drain is the backup that handles reconnection and cold starts.
+ * It acts when the network returns, when the app is opened or brought back,
+ * when somebody signs in, and every ten seconds in between, so work saved
+ * before the app was closed goes out the next time it is open with a signal.
  *
- * It used to sync only after SEEING the device go offline, because it
- * latched `wasOffline` before comparing. That misses the case that matters
- * most: the app is killed in the field with work queued, and reopened on
- * wifi. Nothing had been observed going offline, so nothing synced, and the
- * queue sat there until somebody found the button. Now any poll that finds
- * the network up and the queue non-empty syncs, which covers a cold start
- * and a reconnection with the same rule.
- *
- * Every 10 seconds. The queue is small and the check is a local system call,
- * so the cost is a timer rather than traffic.
+ * Sending and downloading run side by side. A download of many farms takes
+ * minutes, and an incident reported in the meantime must not wait for it.
  */
 export function useNetworkSync() {
-  const queryClient = useQueryClient();
-  const { queue, sync, isSyncing, markSyncCompleted } = useOfflineStore();
-  const { offlineBootstrapPending, requestOfflineBootstrap, completeOfflineBootstrap } = useAuthStore();
-
-  /*
-    Read through a ref so the interval is not torn down and rebuilt on every
-    queue change, which would reset the 10-second clock each time a
-    coordinator saved something.
-  */
-  const latest = useRef({
-    queue, sync, isSyncing, markSyncCompleted, offlineBootstrapPending, requestOfflineBootstrap, completeOfflineBootstrap,
-  });
-  latest.current = {
-    queue, sync, isSyncing, markSyncCompleted, offlineBootstrapPending, requestOfflineBootstrap, completeOfflineBootstrap,
-  };
+  const client = useQueryClient();
+  const coordinatorId = useAuthStore((s) => s.coordinator?.coordinatorId ?? null);
+  const sessionExpired = useAuthStore((s) => s.sessionExpired);
 
   useEffect(() => {
-    let cancelled = false;
-    let checking = false;
+    if (coordinatorId === null || sessionExpired) return undefined;
+    let stopped = false;
 
-    const check = async () => {
-      const {
-        queue: pending,
-        sync: run,
-        isSyncing: busy,
-        markSyncCompleted: recordSync,
-        offlineBootstrapPending: bootstrapPending,
-        requestOfflineBootstrap: requestBootstrap,
-        completeOfflineBootstrap: completeBootstrap,
-      } = latest.current;
-
-      if ((!pending.some((item) => item.status !== 'synced') && !bootstrapPending) || busy) {
-        return;
-      }
-
-      let online = false;
-
-      try {
-        const state = await Network.getNetworkStateAsync();
-        online = Boolean(state.isConnected) && state.isInternetReachable !== false;
-      } catch {
-        /*
-          The network module itself failed. Treated as offline: attempting a
-          sync here would surface a transport error to somebody who did not
-          ask for one.
-        */
-        return;
-      }
-
-      if (online && !cancelled && !checking) {
-        checking = true;
-        try {
-          if (bootstrapPending) {
-            if (await cacheOfflineReferenceData(queryClient)) {
-              completeBootstrap();
-              recordSync();
-            }
-          }
-          const result = await run();
-          if (result.synced > 0 && !cancelled) {
-            await queryClient.invalidateQueries();
-            if (!(await cacheOfflineReferenceData(queryClient))) {
-              requestBootstrap();
-            }
-            recordSync();
-          }
-        } finally {
-          checking = false;
-        }
-      }
+    const run = async () => {
+      if (!(await checkOnline()) || stopped) return;
+      const report = (error: unknown) => console.error('Offline work could not be brought up to date.', error);
+      void sendSavedWork(client).catch(report);
+      void refreshSavedFarms(client).catch(report);
+    };
+    const runNow = () => {
+      tryNow();
+      void run();
     };
 
-    void check();
-    const interval = setInterval(() => void check(), 10000);
+    runNow();
+    const interval = setInterval(() => void run(), EVERY_MS);
+    const network = Network.addNetworkStateListener((state) => {
+      const wasOnline = onlineManager.isOnline();
+      onlineManager.setOnline(Boolean(state.isConnected) && state.isInternetReachable !== false);
+      if (!wasOnline && onlineManager.isOnline()) runNow();
+    });
+    const app = AppState.addEventListener('change', (state) => {
+      focusManager.setFocused(state === 'active');
+      if (state === 'active') runNow();
+    });
 
     return () => {
-      cancelled = true;
+      stopped = true;
       clearInterval(interval);
+      network.remove();
+      app.remove();
     };
-  }, [queryClient]);
+  }, [client, coordinatorId, sessionExpired]);
+}
+
+/** Whether the server can be reached, as last seen. */
+export function useIsOnline(): boolean {
+  return useSyncExternalStore((changed) => onlineManager.subscribe(changed), () => onlineManager.isOnline());
 }

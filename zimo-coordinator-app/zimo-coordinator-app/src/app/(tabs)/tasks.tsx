@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, ScrollView, TouchableOpacity, Alert, Modal } from 'react-native';
 import { Text } from '@/components/ui/typography';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Network from 'expo-network';
+import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   boundaryDraftKey,
@@ -11,8 +11,12 @@ import {
   useOfflineStore,
   type BoundaryWalkDraft,
 } from '@/store/offline.store';
-import { cacheOfflineReferenceData } from '@/store/offlineBootstrap';
+import { checkOnline, refreshSavedFarms, sendSavedWork, tryNow } from '@/store/fieldSync';
+import { useOfflineCopy } from '@/store/offlineBootstrap';
+import { useHarvestDraftStore } from '@/store/harvestDraft.store';
 import { useAuthStore } from '@/store/auth.store';
+import { useIsOnline } from '@/hooks/useNetworkSync';
+import { SavedFarms, SignInAgain } from '@/components/OfflineStatus';
 import { Card, Button, SectionHeader, Badge } from '@/components/ui';
 import type { FarmRegistration, OfflineQueueItem, SyncCollection } from '@/types';
 
@@ -144,12 +148,14 @@ export default function TasksScreen() {
     clearQueue,
     isSyncing,
     lastSyncAt,
-    sync,
-    markSyncCompleted,
     queueBoundaryDraft,
   } = useOfflineStore();
   const queryClient = useQueryClient();
-  const [isOnline, setIsOnline] = useState(false);
+  const router = useRouter();
+  const isOnline = useIsOnline();
+  const sessionExpired = useAuthStore((s) => s.sessionExpired);
+  const downloading = useOfflineCopy((s) => s.downloading);
+  const harvestDrafts = useHarvestDraftStore((s) => s.drafts);
   const [selectedActivity, setSelectedActivity] = useState<OfflineQueueItem | null>(null);
   const syncedItems = queue.filter((item) => item.status === 'synced').slice(-20).reverse();
 
@@ -158,24 +164,6 @@ export default function TasksScreen() {
   const farmNames = new Map((cachedFarms?.data?.data?.items ?? []).map((farm) => [farm.appId, farm.farmName]));
   const farmLabel = (appId: string) => farmNames.get(appId) ?? null;
 
-  useEffect(() => {
-    let active = true;
-    const update = (state: Network.NetworkState) => {
-      setIsOnline(Boolean(state.isConnected) && state.isInternetReachable !== false);
-    };
-
-    void Network.getNetworkStateAsync().then((state) => {
-      if (active) update(state);
-    }).catch((error: unknown) => {
-      console.warn('Network status could not be read.', error);
-    });
-
-    const subscription = Network.addNetworkStateListener(update);
-    return () => {
-      active = false;
-      subscription.remove();
-    };
-  }, []);
   const localBoundaryDrafts = Object.entries(boundaryDrafts).filter(
     ([key, draft]) => draft.points.length > 0 && !queue.some((item) =>
       item.collection === 'boundaryWalks'
@@ -212,18 +200,15 @@ export default function TasksScreen() {
     );
   };
 
+  const busy = isSyncing || downloading;
+
   const handleSync = async () => {
-    if (!isOnline || isSyncing) return;
+    if (busy) return;
+    tryNow();
+    if (!(await checkOnline())) return;
     try {
-      await sync(true);
-      await queryClient.invalidateQueries();
-      const cacheComplete = await cacheOfflineReferenceData(queryClient);
-      if (cacheComplete) {
-        useAuthStore.getState().completeOfflineBootstrap();
-      } else {
-        useAuthStore.getState().requestOfflineBootstrap();
-      }
-      markSyncCompleted();
+      await sendSavedWork(queryClient, true);
+      await refreshSavedFarms(queryClient, true);
     } catch (error) {
       console.error('Manual sync failed.', error);
       Alert.alert('Sync failed', 'Your saved work is still on this device. Try syncing again.');
@@ -271,6 +256,7 @@ export default function TasksScreen() {
       </View>
 
       <View className="px-5">
+        <SignInAgain />
         {/* Sync status card */}
         <Card className="mb-4">
           <View className="flex-row items-center justify-between mb-3">
@@ -299,9 +285,10 @@ export default function TasksScreen() {
           >
             {isOnline ? 'Online' : 'Offline'}
           </Text>
+          <SavedFarms />
           <Text className="text-xs text-text-3">
             {isSyncing
-              ? 'Uploading saved work, then refreshing server data…'
+              ? 'Sending saved work…'
               : pendingCount === 0
                 ? 'Nothing waiting. Sync to download the latest farm data.'
                 : pendingItems.length === 0
@@ -310,10 +297,10 @@ export default function TasksScreen() {
           </Text>
 
           <Button
-            label={isSyncing ? 'Syncing…' : !isOnline ? 'Sync when online' : `Sync now${pendingCount ? ` (${pendingCount})` : ''}`}
+            label={busy ? 'Syncing…' : !isOnline ? 'Sync when online' : `Sync now${pendingCount ? ` (${pendingCount})` : ''}`}
             onPress={handleSync}
-            loading={isSyncing}
-            disabled={!isOnline || isSyncing}
+            loading={busy}
+            disabled={!isOnline || busy || sessionExpired}
             fullWidth
             style={{ marginTop: 12 }}
           />
@@ -335,6 +322,19 @@ export default function TasksScreen() {
             </Text>
           )}
         </Card>
+
+        {harvestDrafts.length > 0 && (
+          <TouchableOpacity onPress={() => router.push('/harvest')} activeOpacity={0.8} accessibilityRole="button">
+            <Card className="mb-4">
+              <Text className="text-sm font-semibold text-text">
+                {harvestDrafts.length} harvest pickup{harvestDrafts.length === 1 ? '' : 's'} to confirm
+              </Text>
+              <Text className="text-xs text-text-3 mt-0.5">
+                A pickup pays the farmer, so it is sent only when you review it online.
+              </Text>
+            </Card>
+          </TouchableOpacity>
+        )}
 
         {/* Queue items */}
         {pendingItems.length > 0 && (
@@ -448,8 +448,7 @@ export default function TasksScreen() {
 
         {pendingCount === 0 && (
           <Card className="items-center py-10 mt-2">
-            <Text className="font-semibold text-text">Everything is sent</Text>
-            <Text className="text-text-3 text-sm mt-1">Nothing is waiting on this phone.</Text>
+            <Text className="font-semibold text-text">{harvestDrafts.length > 0 ? 'All farm work is sent' : 'Everything is sent'}</Text>
           </Card>
         )}
       </View>

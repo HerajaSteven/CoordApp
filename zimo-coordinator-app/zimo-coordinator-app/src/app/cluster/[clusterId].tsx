@@ -6,6 +6,8 @@ import { useQuery } from '@tanstack/react-query';
 import { clustersApi, verificationApi } from '@/services/api';
 import { Card, LoadingSpinner, ErrorMessage, HeaderBackButton } from '@/components/ui';
 import { VerificationProgress } from '@/components/VerificationProgress';
+import { withQueuedVerification } from '@/features/verification/queued';
+import { useOfflineStore } from '@/store/offline.store';
 import { STEPS } from '@/features/verification/steps';
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
@@ -39,11 +41,13 @@ export default function ClusterDetailScreen() {
     wizard. Every step saves on its own, which is what makes a half-finished
     visit resumable.
   */
-  const { data: verification } = useQuery({
+  const { data: saved, dataUpdatedAt } = useQuery({
     queryKey: ['verification-record', clusterId, undefined, undefined],
     queryFn: () => verificationApi.get(clusterId),
     select: (res) => res.data.data,
   });
+  const queue = useOfflineStore((state) => state.queue);
+  const verification = withQueuedVerification(saved ?? null, queue, clusterId, undefined, undefined, dataUpdatedAt);
 
   if (isLoading) return <LoadingSpinner />;
   if (!data?.cluster) {

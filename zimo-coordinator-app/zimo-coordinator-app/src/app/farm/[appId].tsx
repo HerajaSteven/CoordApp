@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   ScrollView,
@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { Text, FACE } from '@/components/ui/typography';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { farmsApi } from '@/services/api';
 import { useAuthStore } from '@/store/auth.store';
 import {
@@ -26,6 +26,10 @@ import {
 } from '@/components/ui';
 import { EvidenceGallery } from '@/components/EvidenceGallery';
 import { VerificationProgress } from '@/components/VerificationProgress';
+import { profileFromList, withQueuedVerification } from '@/features/verification/queued';
+import { useMyQueue } from '@/store/offline.store';
+import { keepOpenedFarm } from '@/store/offlineBootstrap';
+import { useIsOnline } from '@/hooks/useNetworkSync';
 import { STEPS } from '@/features/verification/steps';
 import type { TimelineEvent } from '@/types';
 
@@ -72,13 +76,30 @@ export default function FarmDetailScreen() {
   /* Who is looking, so the screen can say "You" rather than an id. */
   const myCoordinatorId = useAuthStore((s) => s.coordinator?.coordinatorId ?? null);
 
-  const { data, isLoading, refetch, isRefetching } = useQuery({
+  const client = useQueryClient();
+  const isOnline = useIsOnline();
+  const { queue, pending } = useMyQueue();
+
+  const { data: saved, isLoading, dataUpdatedAt, refetch, isRefetching } = useQuery({
     queryKey: ['farm-profile', appId],
     queryFn: () => farmsApi.profile(appId),
     select: (res) => res.data.data,
   });
 
-  if (isLoading) return <LoadingSpinner />;
+  /* Its entry in the farm list, for a farm whose details were never downloaded. */
+  const { data: listed } = useQuery({
+    queryKey: ['farms'],
+    queryFn: () => farmsApi.allPages({ limit: 100 }),
+    select: (res) => res.data.data.items.find((farm) => farm.appId === appId),
+  });
+
+  useEffect(() => {
+    if (isOnline) void keepOpenedFarm(client, appId);
+  }, [appId, client, isOnline]);
+
+  const data = saved ?? (listed ? profileFromList(listed) : undefined);
+
+  if (isLoading && !data) return <LoadingSpinner />;
   if (!data) {
     return (
       <ErrorMessage
@@ -88,12 +109,21 @@ export default function FarmDetailScreen() {
     );
   }
 
-  const { registration: reg, verification: ver, timeline, boundary, computed } = data;
+  const { registration: reg, timeline, boundary, computed } = data;
+  /* With the work still on this phone, so a step done this morning reads as done. */
+  const ver = withQueuedVerification(data.verification, queue, appId, undefined, undefined, saved ? dataUpdatedAt : 0);
+  const unsent = pending.filter((item) => item.appId === appId).length;
   const completedSteps = ver?.completedSteps ?? [];
-  const profileCompletion = computed.profileCompletion ?? 0;
+  const profileCompletion = Math.max(
+    computed.profileCompletion ?? 0,
+    ver !== data.verification ? Math.round((completedSteps.length / STEPS.length) * 100) : 0
+  );
+  const verificationStatus = ver && ver !== data.verification && ver.overallStatus !== 'in_progress'
+    ? ver.overallStatus
+    : computed.verificationStatus;
 
   const isLockedStatus = ['approved', 'submitted', 'verified'].includes(
-    String(computed.verificationStatus ?? '').trim().toLowerCase()
+    String(verificationStatus ?? '').trim().toLowerCase()
   );
   const canVerify = !isLockedStatus;
 
@@ -114,7 +144,7 @@ export default function FarmDetailScreen() {
       {/* Farm header */}
       <View className="bg-green-500 px-5 pb-5">
         <View className="flex-row items-center justify-between mb-2">
-          <StatusBadge status={computed.verificationStatus} />
+          <StatusBadge status={verificationStatus} />
           <Text className="text-white/70 text-xs font-mono">{reg.appId}</Text>
         </View>
         <Text className="text-white text-lg font-bold" accessibilityRole="header">{reg.farmName}</Text>
@@ -163,6 +193,24 @@ export default function FarmDetailScreen() {
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor="#0D7A3D" />}
         contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
       >
+        {unsent > 0 && (
+          <TouchableOpacity
+            onPress={() => router.push('/(tabs)/tasks')}
+            accessibilityRole="button"
+            className="bg-yellow-50 rounded-xl p-3 mb-4"
+          >
+            <Text className="text-sm text-text">
+              {unsent} {unsent === 1 ? 'entry' : 'entries'} on this phone waiting to be sent
+            </Text>
+          </TouchableOpacity>
+        )}
+        {!saved && (
+          <View className="bg-yellow-50 rounded-xl p-3 mb-4">
+            <Text className="text-sm text-text">
+              Only the farm list entry is on this phone. The rest downloads when there is a network.
+            </Text>
+          </View>
+        )}
         {/* ── Overview Tab ─────────────────────────────────────── */}
         {activeTab === 'overview' && (
           <View>

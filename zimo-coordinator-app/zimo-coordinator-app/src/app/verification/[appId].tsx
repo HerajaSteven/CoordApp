@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { Text, FACE } from '@/components/ui/typography';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -36,6 +36,8 @@ import {
 } from '@/components/ui';
 import type { BoundaryRecord, CategoryFieldDef, ClosedWalk, DynamicCategoryEntry, FarmTypeCategory, UploadedPhoto, VerificationRecord } from '@/types';
 import { useStoredFileSource } from '@/features/camera/platformFile';
+import { withQueuedVerification } from '@/features/verification/queued';
+import { useIsOnline } from '@/hooks/useNetworkSync';
 import { STEPS, STEP_LABELS, resumeStep, resumeUnitStep, type Step } from '@/features/verification/steps';
 
 const EVIDENCE_SLOTS = [
@@ -514,6 +516,7 @@ function GPSStep({
   const draftKey = `${appId}::${siteId ? `site:${siteId}` : unitId ?? ''}`;
   const { currentLocation, isLocating, isWalking, walkPoints, locateMe, startBoundaryWalk, stopBoundaryWalk, markEdgeUnwalkable, restoreBoundaryWalk } = useGPS(draftKey);
   const coordinator = useAuthStore((s) => s.coordinator);
+  const isOnline = useIsOnline();
   const isLocalSite = siteId ? offlineSiteClientId(siteId) !== null : false;
   const isLocalUnit = unitId ? offlineUnitClientId(unitId) !== null : false;
   const defaultManualCoordinatesEnabled = useSettingsStore((s) => s.superAdminManualCoordinatesEnabled);
@@ -545,7 +548,7 @@ function GPSStep({
   */
   const existingBoundary = useQuery({
     queryKey: ['boundary', appId, unitId ?? '', siteId ?? ''],
-    queryFn: async () => (await boundaryApi.get(appId, siteId ? undefined : unitId ?? '', siteId)).data?.data as BoundaryRecord | undefined,
+    queryFn: async () => (await boundaryApi.get(appId, siteId ? undefined : unitId ?? '', siteId)).data?.data as BoundaryRecord,
     staleTime: Infinity,
     refetchOnMount: 'always',
     enabled: !isLocalSite && !isLocalUnit,
@@ -1110,7 +1113,7 @@ function GPSStep({
           all this does is say the walk is over, which is what nothing
           could say before.
         */}
-        {!isWalking && !boundarySaved && existingBoundary.data?.isWalkActive === true && (
+        {isOnline && !isWalking && !boundarySaved && existingBoundary.data?.isWalkActive === true && (
           <Button
             label="End the walk left open on the server"
             onPress={async () => {
@@ -2014,156 +2017,6 @@ function ReviewStep({ appId, unitId, siteId, farmName, onSubmit }: {
   );
 }
 
-function blankVerificationRecord(): VerificationRecord {
-  return {
-    currentStep: 'identity',
-    completedSteps: [],
-    overallStatus: 'in_progress',
-    farmTypeSelected: null,
-    farmTypeCategories: { crop: [], livestock: [] },
-    identity: {
-      status: 'pending', confidence: null, coordinatorConfirmed: false, confirmedAt: null,
-      mismatchReason: null, mismatchNotes: null,
-    },
-    gps: { centerLat: null, centerLng: null, accuracyMeters: null, verifiedAt: null },
-    landOwnership: {
-      ownershipType: null, docRef: null, docIssueDate: null, activeDispute: false,
-      encumbrance: false, notes: null, verifiedAt: null,
-    },
-    infrastructure: {
-      waterSource: null, irrigationStatus: null, roadCondition: null, distanceToRoadValue: null,
-      distanceToRoadUnit: null, storageType: null, storageCapacityTonnes: null, verifiedAt: null,
-    },
-    capacity: { measurementMethod: null, crops: [], livestock: [], verifiedAt: null },
-    certification: { statementText: null, coordinatorId: null, confirmedAt: null },
-    submittedAt: null,
-    approvedAt: null,
-    syncStatus: 'pending',
-  };
-}
-
-function withQueuedVerification(
-  base: VerificationRecord | null,
-  queue: ReturnType<typeof useOfflineStore.getState>['queue'],
-  appId: string,
-  unitId?: string,
-  siteId?: string
-): VerificationRecord | null {
-  const items = queue.filter((item) => item.appId === appId
-    && (item.payload.unitId ?? null) === (unitId ?? null)
-    && (item.payload.siteId ?? null) === (siteId ?? null)
-    && (item.collection === 'fieldActions' || item.collection === 'gpsCenters'));
-  if (!base && items.length === 0) return null;
-
-  const record = base ? {
-    ...base,
-    completedSteps: [...base.completedSteps],
-    identity: { ...base.identity },
-    gps: { ...base.gps },
-    landOwnership: { ...base.landOwnership },
-    infrastructure: { ...base.infrastructure },
-    capacity: { ...base.capacity },
-    certification: { ...base.certification },
-  } : blankVerificationRecord();
-
-  const complete = (step: VerificationRecord['currentStep']) => {
-    if (!record.completedSteps.includes(step)) record.completedSteps.push(step);
-    record.syncStatus = 'pending';
-  };
-
-  for (const item of items) {
-    if (item.collection === 'gpsCenters') {
-      record.gps = {
-        centerLat: typeof item.payload.centerLat === 'number' ? item.payload.centerLat : null,
-        centerLng: typeof item.payload.centerLng === 'number' ? item.payload.centerLng : null,
-        accuracyMeters: typeof item.payload.accuracyMeters === 'number' ? item.payload.accuracyMeters : null,
-        verifiedAt: item.clientTimestamp,
-      };
-      complete('gps');
-      continue;
-    }
-
-    const body = item.payload.body;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) continue;
-    const value = body as Record<string, unknown>;
-
-    switch (item.payload.action) {
-      case 'identity':
-        if (value.confirmed === false) record.overallStatus = 'identity_mismatch';
-        record.identity = {
-          ...record.identity,
-          status: value.confirmed === false ? 'mismatch' : 'confirmed',
-          coordinatorConfirmed: value.confirmed === true,
-          confidence: typeof value.confidence === 'number' ? value.confidence : null,
-          mismatchReason: typeof value.mismatchReason === 'string' ? value.mismatchReason : null,
-          confirmedAt: item.clientTimestamp,
-        };
-        complete('identity');
-        break;
-      case 'farmType':
-        if (value.farmType === 'crop' || value.farmType === 'livestock' || value.farmType === 'mixed') {
-          record.farmTypeSelected = value.farmType;
-        }
-        record.farmTypeCategories = {
-          crop: Array.isArray(value.cropCategories) ? value.cropCategories.filter((entry): entry is string => typeof entry === 'string') : [],
-          livestock: Array.isArray(value.livestockCategories) ? value.livestockCategories.filter((entry): entry is string => typeof entry === 'string') : [],
-        };
-        complete('farmType');
-        break;
-      case 'landOwnership':
-        record.landOwnership = {
-          ...record.landOwnership,
-          ownershipType: typeof value.ownershipType === 'string' ? value.ownershipType : null,
-          docRef: typeof value.docRef === 'string' ? value.docRef : null,
-          docIssueDate: typeof value.docIssueDate === 'string' ? value.docIssueDate : null,
-          activeDispute: value.activeDispute === true,
-          encumbrance: value.encumbrance === true,
-          notes: typeof value.notes === 'string' ? value.notes : null,
-          verifiedAt: item.clientTimestamp,
-        };
-        complete('landOwnership');
-        break;
-      case 'infrastructure':
-        record.infrastructure = {
-          ...record.infrastructure,
-          waterSource: typeof value.waterSource === 'string' ? value.waterSource : null,
-          irrigationStatus: typeof value.irrigationStatus === 'string' ? value.irrigationStatus : null,
-          roadCondition: typeof value.roadCondition === 'string' ? value.roadCondition : null,
-          distanceToRoadValue: typeof value.distanceToRoadValue === 'number' ? value.distanceToRoadValue : null,
-          distanceToRoadUnit: typeof value.distanceToRoadUnit === 'string' ? value.distanceToRoadUnit : null,
-          storageType: typeof value.storageType === 'string' ? value.storageType : null,
-          storageCapacityTonnes: typeof value.storageCapacityTonnes === 'number' ? value.storageCapacityTonnes : null,
-          verifiedAt: item.clientTimestamp,
-        };
-        complete('infrastructure');
-        break;
-      case 'capacity':
-        record.capacity = {
-          measurementMethod: typeof value.measurementMethod === 'string' ? value.measurementMethod : null,
-          crops: Array.isArray(value.crops) ? value.crops as VerificationRecord['capacity']['crops'] : [],
-          livestock: Array.isArray(value.livestock) ? value.livestock as VerificationRecord['capacity']['livestock'] : [],
-          verifiedAt: item.clientTimestamp,
-        };
-        complete('capacity');
-        break;
-      case 'evidenceComplete':
-        complete('evidence');
-        break;
-      case 'certify':
-        record.certification = { ...record.certification, confirmedAt: item.clientTimestamp };
-        complete('review');
-        break;
-      case 'submit':
-        record.overallStatus = 'submitted';
-        record.submittedAt = item.clientTimestamp;
-        complete('review');
-        break;
-    }
-  }
-
-  return record;
-}
-
 // ─── Main Wizard Orchestrator ─────────────────────────────────────────────────
 export default function VerificationWizard() {
   const { appId, unitId, siteId, siteLabel, unitLabel, subjectLabel } = useLocalSearchParams<{
@@ -2184,9 +2037,10 @@ export default function VerificationWizard() {
   const isLocalSite = siteId ? offlineSiteClientId(siteId) !== null : false;
   const isLocalUnit = unitId ? offlineUnitClientId(unitId) !== null : false;
   const [isApproving, setIsApproving] = useState(false);
+  const enqueue = useOfflineStore((s) => s.enqueue);
 
-  const { data: profile, isLoading, isError, refetch } = useQuery({
-    queryKey: ['farm-profile', appId, unitId],
+  const { data: profile, isLoading, dataUpdatedAt: profileReadAt, refetch } = useQuery({
+    queryKey: ['farm-profile', appId],
     queryFn: () => farmsApi.profile(appId),
     select: (res) => res.data.data,
     /*
@@ -2210,6 +2064,7 @@ export default function VerificationWizard() {
   const {
     data: recordOnly,
     isLoading: recordLoading,
+    dataUpdatedAt: recordReadAt,
     refetch: refetchRecord,
   } = useQuery({
     queryKey: ['verification-record', appId, unitId, siteId],
@@ -2223,11 +2078,20 @@ export default function VerificationWizard() {
     whole of what the cluster case needed on this screen.
   */
   const baseVerification = siteId || unitId ? recordOnly ?? null : profile?.verification ?? recordOnly ?? null;
-  const verification = withQueuedVerification(baseVerification, offlineQueue, appId, unitId, siteId);
+  const readAt = !siteId && !unitId && profile?.verification ? profileReadAt : recordReadAt;
+  const verification = withQueuedVerification(baseVerification, offlineQueue, appId, unitId, siteId, readAt);
+
+  /* What the farm list says of it, for a farm whose details were never downloaded. */
+  const { data: listed } = useQuery({
+    queryKey: ['farms'],
+    queryFn: () => farmsApi.allPages({ limit: 100 }),
+    select: (res) => res.data.data.items.find((farm) => farm.appId === appId),
+  });
+  const [startWithoutDetails, setStartWithoutDetails] = useState(false);
 
   /* A subject without a farm profile is a cluster unless it has a site scope. */
-  const isCluster = !siteId && !unitId && !profile && (!!recordOnly || offlineQueue.some((item) => item.appId === appId));
-  const subjectName = siteLabel ?? profile?.registration.farmName ?? subjectLabel ?? appId;
+  const isCluster = !siteId && !unitId && !profile && !listed && (!!recordOnly || offlineQueue.some((item) => item.appId === appId));
+  const subjectName = siteLabel ?? profile?.registration.farmName ?? listed?.farmName ?? subjectLabel ?? appId;
   const backHref = siteId ? `/sites/${appId}` : isCluster ? `/cluster/${appId}` : `/farm/${appId}`;
 
   const completedSteps = verification?.completedSteps ?? [];
@@ -2294,13 +2158,29 @@ export default function VerificationWizard() {
     );
   };
 
+  const queueApproval = () => {
+    enqueue('fieldActions', appId, { action: 'approve', unitId: unitId ?? null, siteId: siteId ?? null, body: {} });
+    Alert.alert('Approval saved', 'It is sent when there is a network. If the server refuses it, the Sync tab says why.', [
+      { text: 'OK', onPress: () => router.back() },
+    ]);
+  };
+
   const handleFinalApprove = async () => {
+    /* The server has to receive the verification before it can approve it. */
+    const unsent = offlineQueue.some((item) => item.appId === appId && item.status !== 'synced');
+    if (unsent || !onlineManager.isOnline()) {
+      queueApproval();
+      return;
+    }
+
     setIsApproving(true);
     try {
       await verificationApi.approve(appId, unitId, siteId);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['farms'] }),
-        qc.invalidateQueries({ queryKey: ['clusters'] })
+        qc.invalidateQueries({ queryKey: ['clusters'] }),
+        qc.invalidateQueries({ queryKey: ['farm-profile', appId] }),
+        qc.invalidateQueries({ queryKey: ['verification-record', appId] })
       ]);
       Alert.alert(
         'Verified',
@@ -2314,6 +2194,10 @@ export default function VerificationWizard() {
         ]
       );
     } catch (err: unknown) {
+      if (!(err as { response?: unknown })?.response) {
+        queueApproval();
+        return;
+      }
       Alert.alert(
         'Approval Failed',
         (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ??
@@ -2327,19 +2211,30 @@ export default function VerificationWizard() {
   if (isLoading || recordLoading) return <LoadingSpinner />;
 
   /*
-    Neither source answered. A missing profile alone is not a failure any
-    more — that is every cluster — so the refusal waits until the record
-    could not be read either.
+    Nothing about it is saved here and nothing could be read. That used to
+    turn the coordinator away, standing on the farm. The steps can be done
+    without it: the server keeps what it has and adds these to it.
   */
-  if (!verification && (isError || (!profile && !siteId && !unitId))) {
+  if (!verification && !siteId && !unitId && !profile && !startWithoutDetails) {
     return (
-      <ErrorMessage
-        message="No saved verification data is available on this device yet. Connect once to download it before going offline."
-        onRetry={() => {
-          refetch();
-          refetchRecord();
-        }}
-      />
+      <View className="flex-1 bg-bg items-center justify-center p-6">
+        <Stack.Screen
+          options={{
+            headerShown: true,
+            title: subjectName,
+            headerStyle: { backgroundColor: '#0D7A3D' },
+            headerTintColor: '#fff',
+            headerLeft: () => <HeaderBackButton fallbackHref={backHref} />
+          }}
+        />
+        <Text className="text-text font-semibold text-center mb-2">Earlier progress is not on this phone</Text>
+        <Text className="text-text-2 text-center mb-6">
+          You can start now. Steps already completed by somebody else will not show until there is a network.
+        </Text>
+        <Button label="Start verification" onPress={() => setStartWithoutDetails(true)} fullWidth />
+        <View className="h-3" />
+        <Button label="Try again" onPress={() => { void refetch(); void refetchRecord(); }} variant="secondary" fullWidth />
+      </View>
     );
   }
 

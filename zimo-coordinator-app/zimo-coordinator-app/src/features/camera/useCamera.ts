@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system';
 import { Alert } from 'react-native';
 import { MMKV } from 'react-native-mmkv';
 import { useOfflineStore } from '@/store/offline.store';
+import { savedPhotoUri } from '@/utils/localFiles';
 
 export interface CapturedPhoto {
   localUri: string;
@@ -29,7 +30,7 @@ function loadPhotos(appId: string, siteId?: string): CapturedPhoto[] {
 
   const value: unknown = JSON.parse(raw);
   if (!Array.isArray(value)) throw new Error(`Saved photos for ${appId} have an invalid shape.`);
-  return value as CapturedPhoto[];
+  return (value as CapturedPhoto[]).map((photo) => ({ ...photo, localUri: savedPhotoUri(photo.localUri) }));
 }
 
 function savePhotos(appId: string, photos: CapturedPhoto[], siteId?: string): void {

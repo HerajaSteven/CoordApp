@@ -7,6 +7,8 @@ import { useQuery } from '@tanstack/react-query';
 import { farmsApi, mapApi } from '@/services/api';
 import { useGPS } from '@/features/gps/useGPS';
 import { Card, LoadingSpinner, ErrorMessage, StatusBadge, HeaderBackButton } from '@/components/ui';
+import { LEAFLET_CSS, LEAFLET_JS } from '@/features/map/leaflet';
+import { useIsOnline } from '@/hooks/useNetworkSync';
 import type { FarmRegistration } from '@/types';
 
 /*
@@ -91,7 +93,7 @@ function inScript(value: unknown): string {
 function leafletPage(
   pins: Pin[],
   me: { lat: number; lng: number } | null,
-  tileUrl: string,
+  tileUrl: string | null,
   attribution: string
 ): string {
   const centre = me ?? pins[0] ?? { lat: 9.082, lng: 8.6753 };
@@ -101,10 +103,8 @@ function leafletPage(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <style>${LEAFLET_CSS}</style>
+  <script>${LEAFLET_JS}</script>
   <style>
     html, body, #map { margin: 0; padding: 0; height: 100%; width: 100%; background: #F5F7FA; }
     .leaflet-container { font-family: system-ui, sans-serif; }
@@ -118,10 +118,13 @@ function leafletPage(
 
     var map = L.map('map').setView([${Number(centre.lat)}, ${Number(centre.lng)}], 12);
 
-    L.tileLayer(${inScript(tileUrl)}, {
-      attribution: ${inScript(attribution)},
-      maxZoom: 19
-    }).addTo(map);
+    var tiles = ${inScript(tileUrl)};
+    if (tiles) {
+      L.tileLayer(tiles, {
+        attribution: ${inScript(attribution)},
+        maxZoom: 19
+      }).addTo(map);
+    }
 
     function popup(title, subtitle) {
       var el = document.createElement('div');
@@ -180,7 +183,8 @@ export default function FarmMapScreen() {
   const { currentLocation, isLocating, locateMe } = useGPS();
   const [selected, setSelected] = useState<string | null>(null);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const isOnline = useIsOnline();
+  const { data, isLoading, refetch } = useQuery({
     queryKey: ['farms'],
     queryFn: () => farmsApi.allPages({ limit: 100 }),
     select: (res) => res.data.data,
@@ -235,11 +239,12 @@ export default function FarmMapScreen() {
 
   const tiles = mapConfigQuery.data;
   const hasSomethingToShow = pins.length > 0 || currentLocation !== null;
-  const canDraw = hasSomethingToShow && tiles !== undefined && tiles.configured;
+  /* Without the tile setting the farms are still drawn where they stand. */
+  const canDraw = hasSomethingToShow && !mapConfigQuery.isLoading && tiles?.configured !== false;
 
   if (isLoading) return <LoadingSpinner />;
 
-  if (isError && !data) {
+  if (!data) {
     return (
       <View className="flex-1 bg-bg">
         <Stack.Screen options={{ title: 'Farm map', headerShown: true }} />
@@ -261,7 +266,7 @@ export default function FarmMapScreen() {
         }}
       />
 
-      {canDraw && tiles ? (
+      {canDraw ? (
         <View style={{ height: 320 }}>
           <WebView
             originWhitelist={['about:*']}
@@ -269,10 +274,12 @@ export default function FarmMapScreen() {
                away from it (a tapped link) is refused. */
             onShouldStartLoadWithRequest={(req) => req.url.startsWith('about:')}
             setSupportMultipleWindows={false}
-            source={{ html: leafletPage(pins, currentLocation, tiles.tileUrl, tiles.attribution) }}
+            source={{ html: leafletPage(pins, currentLocation, tiles?.tileUrl ?? null, tiles?.attribution ?? '') }}
             style={{ flex: 1, backgroundColor: '#F5F7FA' }}
             javaScriptEnabled
             domStorageEnabled
+            /* Areas looked at before are drawn from the phone. */
+            cacheMode="LOAD_CACHE_ELSE_NETWORK"
             /* The agent's own position is drawn from the GPS this app
                already holds, so the page never needs the browser's. */
             geolocationEnabled={false}
@@ -285,8 +292,6 @@ export default function FarmMapScreen() {
               ? 'Loading the map…'
               : !hasSomethingToShow
                 ? 'Nowhere to draw yet'
-                : mapConfigQuery.isError && !tiles
-                  ? 'Map settings are not saved on this device'
                 : 'No map is configured'}
           </Text>
           <Text className="text-text-3 text-sm">
@@ -296,14 +301,15 @@ export default function FarmMapScreen() {
                 ? isLocating
                   ? 'Finding you…'
                   : 'None of your farms has been located yet, and this phone has not given a position. A farm gets its point when somebody stands on it and walks the boundary.'
-                : mapConfigQuery.isError && !tiles
-                  ? 'The farm list still works offline. Connect once to download map settings for offline use.'
                 : 'An administrator has turned the map off. The distances below are still correct.'}
           </Text>
         </Card>
       )}
 
       <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+        {canDraw && !isOnline && (
+          <Text className="text-xs text-text-3 mb-3">Offline, the background shows only areas you have looked at before.</Text>
+        )}
         <View className="flex-row items-center justify-between mb-3">
           <Text className="font-bold text-text">
             {currentLocation ? 'Nearest first' : 'Your farms'}
