@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { Text, FACE } from '@/components/ui/typography';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -20,6 +20,8 @@ import type { FarmUnit, UnitType } from '@/types';
 import { getErrorMessage } from '@/utils/errors';
 import { offlineSiteClientId, offlineUnitId } from '@/utils/offlineIds';
 import { useOfflineStore } from '@/store/offline.store';
+import { isAheadOf } from '@/features/verification/queued';
+import { useIsOnline } from '@/hooks/useNetworkSync';
 
 const UNIT_TYPES: Array<{ value: UnitType; label: string; icon: string }> = [
   { value: 'pond', label: 'Pond', icon: '🐟' },
@@ -155,12 +157,28 @@ function FlagUnitModal({ appId, siteId, unit, onClose, onFlagged }: {
   const [loading, setLoading] = useState(false);
   const insets = useSafeAreaInsets();
 
+  const enqueue = useOfflineStore((state) => state.enqueue);
+
   const submit = async () => {
+    const flagReason = reason.trim();
+    const keepForLater = () => {
+      enqueue('fieldActions', appId, { action: 'flagUnit', unitId: unit.unitId, body: { flagReason } });
+      onFlagged();
+    };
+    if (!onlineManager.isOnline()) {
+      keepForLater();
+      return;
+    }
+
     setLoading(true);
     try {
-      await unitsApi.update(appId, siteId, unit.unitId, { status: 'flagged', flagReason: reason.trim() });
+      await unitsApi.update(appId, siteId, unit.unitId, { status: 'flagged', flagReason });
       onFlagged();
     } catch (err) {
+      if (!(err as { response?: unknown }).response) {
+        keepForLater();
+        return;
+      }
       Alert.alert('Could not flag this unit', getErrorMessage(err));
     } finally {
       setLoading(false);
@@ -400,21 +418,35 @@ export default function UnitsScreen() {
   const qc = useQueryClient();
   const [showAddModal, setShowAddModal] = useState(false);
   const [flagging, setFlagging] = useState<FarmUnit | null>(null);
+  const isOnline = useIsOnline();
   const queue = useOfflineStore((state) => state.queue);
 
-  const { data, isLoading, refetch, isRefetching } = useQuery({
+  const { data, isLoading, dataUpdatedAt, refetch, isRefetching } = useQuery({
     queryKey: ['units', appId, siteId],
     queryFn: () => unitsApi.list(appId, siteId),
     select: (res) => res.data.data,
   });
 
-  const units = data?.units ?? [];
+  /* Flags raised here that the server has not been told about yet. */
+  const flags = new Map(queue
+    .filter((item) => item.collection === 'fieldActions' && item.payload.action === 'flagUnit'
+      && item.appId === appId && isAheadOf(item, dataUpdatedAt))
+    .map((item) => [item.payload.unitId, item]));
+  const units = (data?.units ?? []).map((unit) => {
+    const flag = flags.get(unit.unitId);
+    if (!flag) return { unit, notSent: undefined };
+    const { flagReason } = flag.payload.body as { flagReason: string };
+    return {
+      unit: { ...unit, status: 'flagged' as const, flagReason },
+      notSent: flag.status === 'synced' ? undefined : flag.status,
+    };
+  });
   const localUnits = queue
     .filter((item) =>
       item.collection === 'units'
       && item.appId === appId
       && item.payload.siteId === siteId
-      && item.status !== 'synced'
+      && isAheadOf(item, dataUpdatedAt)
     )
     .map((item) => {
       const body = item.payload.body as Record<string, unknown>;
@@ -450,10 +482,10 @@ export default function UnitsScreen() {
   };
 
   if (isLoading && !isOfflineSite && localUnits.length === 0) return <LoadingSpinner />;
-  if (!data && !isOfflineSite && localUnits.length === 0) {
+  if (!data && !isOfflineSite && localUnits.length === 0 && isOnline) {
     return (
       <ErrorMessage
-        message="No saved unit list is available on this device. Connect once to download this site’s units for offline use."
+        message="This site’s units could not be loaded."
         onRetry={refetch}
       />
     );
@@ -487,17 +519,18 @@ export default function UnitsScreen() {
         {units.length === 0 && localUnits.length === 0 ? (
           <Card className="items-center py-12 mt-4">
             <Text className="text-5xl mb-3">🗺️</Text>
-            <Text className="font-bold text-text text-base mb-1">No units added yet</Text>
+            <Text className="font-bold text-text text-base mb-1">{data || isOfflineSite ? 'No units added yet' : 'Units are not on this phone'}</Text>
             <Text className="text-text-3 text-sm text-center mb-4">
               Walk to each pond or plot within this site and tap "Add Unit" to register it.
             </Text>
           </Card>
         ) : (
           <>
-            {units.map((unit) => (
+            {units.map(({ unit, notSent }) => (
             <UnitCard
               key={unit.unitId}
               unit={unit}
+              syncStatus={notSent}
               onFlag={() => setFlagging(unit)}
               onPress={() =>
                 router.push({

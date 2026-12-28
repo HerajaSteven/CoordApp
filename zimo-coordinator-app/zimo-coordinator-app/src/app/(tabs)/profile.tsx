@@ -70,8 +70,8 @@ export default function ProfileScreen() {
     Alert.alert(
       'Sign out?',
       waiting
-        ? `${waiting} item${waiting === 1 ? ' has' : 's have'} not been sent yet. ${waiting === 1 ? 'It stays' : 'They stay'} on this phone and ${waiting === 1 ? 'sends' : 'send'} when you sign in again. Sync first if you can.`
-        : 'You will need your password to sign in again.',
+        ? `${waiting} item${waiting === 1 ? ' has' : 's have'} not been sent yet. ${waiting === 1 ? 'It stays' : 'They stay'} on this phone and ${waiting === 1 ? 'sends' : 'send'} when you sign in again, which needs a network. Sync first if you can.`
+        : 'You will need your password and a network to sign in again.',
       [
         { text: 'Cancel', style: 'cancel' },
         {

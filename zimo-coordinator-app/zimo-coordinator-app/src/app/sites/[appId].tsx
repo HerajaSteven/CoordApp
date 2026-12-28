@@ -21,6 +21,8 @@ import type { FarmSite, OfflineQueueItem } from '@/types';
 import { getErrorMessage } from '@/utils/errors';
 import { offlineSiteId } from '@/utils/offlineIds';
 import { useOfflineStore } from '@/store/offline.store';
+import { isAheadOf } from '@/features/verification/queued';
+import { useIsOnline } from '@/hooks/useNetworkSync';
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
   pending:     { label: 'Pending',     color: '#5B6778', bg: '#F5F7FA' },
@@ -246,8 +248,9 @@ export default function SitesScreen() {
   const qc = useQueryClient();
   const [showAddModal, setShowAddModal] = useState(false);
   const queue = useOfflineStore((state) => state.queue);
+  const isOnline = useIsOnline();
 
-  const { data, isLoading, refetch, isRefetching } = useQuery({
+  const { data, isLoading, dataUpdatedAt, refetch, isRefetching } = useQuery({
     queryKey: ['sites', appId],
     queryFn: () => sitesApi.list(appId),
     select: (res) => res.data.data,
@@ -255,7 +258,7 @@ export default function SitesScreen() {
 
   const sites = data?.sites ?? [];
   const localSites = queue
-    .filter((item) => item.collection === 'sites' && item.appId === appId && item.status !== 'synced')
+    .filter((item) => item.collection === 'sites' && item.appId === appId && isAheadOf(item, dataUpdatedAt))
     .map((item: OfflineQueueItem) => {
       const body = item.payload.body as Record<string, unknown>;
       const timestamp = item.clientTimestamp;
@@ -295,10 +298,11 @@ export default function SitesScreen() {
   };
 
   if (isLoading && localSites.length === 0) return <LoadingSpinner />;
-  if (!data && localSites.length === 0) {
+  /* Offline, a farm that was never downloaded can still have sites added to it. */
+  if (!data && localSites.length === 0 && isOnline) {
     return (
       <ErrorMessage
-        message="No saved site list is available on this device. Connect once to download this farm’s sites for offline use."
+        message="This farm’s sites could not be loaded."
         onRetry={refetch}
       />
     );
@@ -343,9 +347,9 @@ export default function SitesScreen() {
         {sites.length === 0 && localSites.length === 0 ? (
           <Card className="items-center py-12 mt-4">
             <Text className="text-5xl mb-3">📍</Text>
-            <Text className="font-bold text-text text-base mb-1">No sites added yet</Text>
+            <Text className="font-bold text-text text-base mb-1">{data ? 'No sites added yet' : 'Sites are not on this phone'}</Text>
             <Text className="text-text-3 text-sm text-center mb-4">
-              Add each location, complete its boundary walk and site verification, then add ponds/plots within it.
+              {data ? '' : 'Any already added show when there is a network. '}Add each location, complete its boundary walk and site verification, then add ponds/plots within it.
             </Text>
           </Card>
         ) : (

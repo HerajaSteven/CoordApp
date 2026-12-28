@@ -5,6 +5,8 @@ import { randomUUID } from 'expo-crypto';
 import { syncApi, uploadsApi } from '@/services/api';
 import { uploadCapturedFile } from '@/features/camera/platformFile';
 import { useAuthStore } from '@/store/auth.store';
+import { getErrorMessage } from '@/utils/errors';
+import { fileExists, savedPhotoUri } from '@/utils/localFiles';
 import type { OfflineQueueItem, SyncCollection } from '@/types';
 
 const storage = new MMKV({ id: 'offline-queue' });
@@ -55,85 +57,7 @@ export interface BoundaryWalkDraft {
   endedAt?: number;
 }
 
-/**
- * Use Expo's native UUID generator instead of relying on the global Web
- * Crypto API, which is not available in every React Native runtime.
- */
-interface BatchOutcome {
-  data: {
-    data: {
-      summary: { synced: number; conflicts: number; errors: number; duplicates: number };
-      results: Array<{ clientId: string; status: string; message?: string }>;
-    };
-  };
-}
-
-/**
- * Send the queue, and if the server refuses the shape of it, send one at
- * a time instead.
- *
- * The batch endpoint validates every item before it runs any of them, so
- * on an older server a collection it has never heard of makes the whole
- * request a 400 and nothing in the queue moves. Sending the items singly
- * isolates that: the unknown one fails alone and waits for a server that
- * understands it, and everything else goes up today.
- *
- * Only for a 4xx. A 5xx or a connection failure means the server is not
- * answering, and splitting one dead request into fifty would drain a
- * field phone to learn the same thing.
- */
-async function sendWithPerItemFallback(queue: OfflineQueueItem[]): Promise<BatchOutcome> {
-  try {
-    return (await syncApi.batch(queue)) as BatchOutcome;
-  } catch (err) {
-    const status = (err as { response?: { status?: number } })?.response?.status;
-
-    if (queue.length < 2 || status === undefined || status < 400 || status >= 500) {
-      throw err;
-    }
-
-    const results: Array<{ clientId: string; status: string; message?: string }> = [];
-
-    for (const item of queue) {
-      try {
-        const single = (await syncApi.batch([item])) as BatchOutcome;
-        results.push(...single.data.data.results);
-      } catch (singleErr) {
-        const singleStatus = (singleErr as { response?: { status?: number } })?.response?.status;
-
-        /*
-          The server went away mid-walk through the queue. Stop, and leave
-          the remaining items untouched rather than marking them failed —
-          they have not been offered yet.
-        */
-        if (singleStatus === undefined || singleStatus >= 500) {
-          break;
-        }
-
-        results.push({
-          clientId: item.clientId,
-          status: 'error',
-          message: `This server does not accept "${item.collection}" items yet.`,
-        });
-      }
-    }
-
-    return {
-      data: {
-        data: {
-          summary: {
-            synced: results.filter((r) => r.status === 'synced').length,
-            duplicates: results.filter((r) => r.status === 'duplicate').length,
-            conflicts: results.filter((r) => r.status === 'conflict').length,
-            errors: results.filter((r) => r.status === 'error').length,
-          },
-          results,
-        },
-      },
-    };
-  }
-}
-
+/** Use Expo's native UUID generator: the global Web Crypto API is not in every React Native runtime. */
 function generateId(): string {
   return randomUUID();
 }
@@ -225,6 +149,16 @@ function boundaryWalkPayload(draft: BoundaryWalkDraft, unitId: string | null, si
   };
 }
 
+export interface SyncRound {
+  synced: number;
+  conflicts: number;
+  errors: number;
+  /** The farms and clusters something was sent for. */
+  farms: string[];
+  /** The network, the server or the sign-in gave out before the end. */
+  interrupted: boolean;
+}
+
 interface OfflineState {
   queue: OfflineQueueItem[];
   boundaryDrafts: Record<string, BoundaryWalkDraft>;
@@ -243,7 +177,7 @@ interface OfflineState {
   endBoundaryDraft: (appId: string) => void;
   clearBoundaryDraft: (appId: string) => void;
   queueBoundaryDraft: (draftKey: string, markCompleted?: boolean) => string;
-  sync: (force?: boolean) => Promise<{ synced: number; conflicts: number; errors: number }>;
+  sync: (force?: boolean) => Promise<SyncRound>;
   markSyncCompleted: () => void;
   clearQueue: () => void;
 }
@@ -300,7 +234,9 @@ export const useOfflineStore = create<OfflineState>((set, get) => ({
               && (q.ownerId === undefined || q.ownerId === item.ownerId)
               && unitOf(q.payload) === unitOf(payload)
               && (collection !== 'fieldActions' || q.payload?.action === payload.action)
-              && (collection !== 'photos' || q.payload?.slotKey === payload.slotKey)
+              /* A photo for no particular slot is one of several, not a retake. */
+              && (collection !== 'photos'
+                || (typeof payload.slotKey === 'string' && q.payload?.slotKey === payload.slotKey))
             )
         )
       : get().queue;
@@ -388,210 +324,44 @@ export const useOfflineStore = create<OfflineState>((set, get) => ({
   },
 
   sync: async (force = false) => {
+    const round: SyncRound = { synced: 0, conflicts: 0, errors: 0, farms: [], interrupted: false };
     const owner = signedInCoordinator();
-    if (owner === null) return { synced: 0, conflicts: 0, errors: 0 };
-    recoverEndedBoundaryDrafts();
-    const { queue, isSyncing } = get();
-    const now = Date.now();
-    const work = queue.filter((item) => {
-      if (item.status === 'synced') return false;
-      /* Another coordinator's work waits for them to sign in again. */
-      if (!belongsTo(item, owner)) return false;
-      if (item.status !== 'failed' || force || item.lastAttemptAt === undefined) return true;
-      const delay = Math.min(5 * 60 * 1000, 1000 * 2 ** Math.min(item.attempts ?? 1, 8));
-      return now - item.lastAttemptAt >= delay;
-    });
-    if (isSyncing || work.length === 0) {
-      return { synced: 0, conflicts: 0, errors: 0 };
-    }
+    if (owner === null || get().isSyncing) return round;
+
     set({ isSyncing: true });
     try {
-      /*
-        ONE ITEM THE SERVER DOES NOT RECOGNISE MUST NOT STOP THE REST.
+      recoverEndedBoundaryDrafts();
+      const now = Date.now();
+      const work = get().queue
+        .filter((item) => {
+          /* Another coordinator's work waits for them to sign in again. */
+          if (item.status === 'synced' || !belongsTo(item, owner)) return false;
+          if (item.status !== 'failed' || force || item.lastAttemptAt === undefined) return true;
+          return now - item.lastAttemptAt >= Math.min(5 * 60 * 1000, 1000 * 2 ** Math.min(item.attempts ?? 1, 8));
+        })
+        .sort((a, b) => sendingOrder(a) - sendingOrder(b) || a.createdAt - b.createdAt);
 
-        A server that predates a collection rejects the batch as a whole,
-        with a 400, before it processes anything — so a single queued
-        boundary walk would hold back every visit and incident behind it
-        for as long as that server stays in place. Which, right now, is
-        until a hosting bill is paid.
+      await sendAll(work.filter((item) => item.collection !== 'photos' && !closesVerification(item)), owner, round);
+      await sendPhotos(work.filter((item) => item.collection === 'photos'), owner, round);
 
-        So a 4xx — something about what WE sent — is retried one item at a
-        time, and only the items the server genuinely cannot take are left
-        behind. A 5xx or a dead connection is not retried that way: the
-        server is simply not there, and sending fifty requests to find
-        that out again every ten seconds would be rude to a phone running
-        on a field battery.
-      */
-      let completed = 0;
-      let conflicts = 0;
-      let errors = 0;
-
-      const current = new Map(get().queue.map((item) => [item.clientId, item]));
-      const siteCreations = work.filter((item) => item.collection === 'sites');
-      for (let offset = 0; offset < siteCreations.length; offset += 200) {
-        const batch = siteCreations.slice(offset, offset + 200);
-        try {
-          const { data } = await sendWithPerItemFallback(batch);
-          const results = data.data.results as Array<{ clientId: string; status: string; message?: string }>;
-          const resultById = new Map(results.map((result) => [result.clientId, result]));
-          for (const item of batch) {
-            const result = resultById.get(item.clientId);
-            if (result?.status === 'synced' || result?.status === 'duplicate') {
-              current.set(item.clientId, { ...item, status: 'synced', lastError: undefined });
-              completed += 1;
-            } else {
-              current.set(item.clientId, {
-                ...item,
-                status: 'failed',
-                attempts: (item.attempts ?? 0) + 1,
-                lastAttemptAt: Date.now(),
-                lastError: result?.message ?? 'The server did not confirm this site.',
-              });
-              errors += 1;
-            }
-          }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'Site sync request failed.';
-          for (const item of batch) {
-            current.set(item.clientId, {
-              ...item,
-              status: 'failed',
-              attempts: (item.attempts ?? 0) + 1,
-              lastAttemptAt: Date.now(),
-              lastError: message,
-            });
-            errors += 1;
-          }
-        }
+      /* A verification cannot be closed before its photos are there to be looked at. */
+      const missingPhotos = new Set(get().queue
+        .filter((item) => item.collection === 'photos' && item.status !== 'synced')
+        .map(subjectOf));
+      const closing = work.filter(closesVerification);
+      for (const item of closing.filter((entry) => missingPhotos.has(subjectOf(entry)))) {
+        settle(item.clientId, { lastError: 'Waiting for the photos to be sent first.' });
       }
-
-      const photos = work.filter((item) => item.collection === 'photos');
-      for (const item of photos) {
-        try {
-          const fileId = await uploadCapturedFile({
-            localUri: String(item.payload.localUri),
-            filename: String(item.payload.filename),
-            mimeType: String(item.payload.mimeType),
-            clientId: item.clientId,
-          });
-          await uploadsApi.confirmPhoto(item.appId, {
-            relatedTo: String(item.payload.relatedTo),
-            slotKey: typeof item.payload.slotKey === 'string' ? item.payload.slotKey : undefined,
-            fileId,
-            capturedAt: String(item.payload.capturedAt),
-            gpsTagLat: typeof item.payload.gpsTagLat === 'number' ? item.payload.gpsTagLat : undefined,
-            gpsTagLng: typeof item.payload.gpsTagLng === 'number' ? item.payload.gpsTagLng : undefined,
-            unitId: typeof item.payload.unitId === 'string' ? item.payload.unitId : undefined,
-            siteId: typeof item.payload.siteId === 'string' ? item.payload.siteId : undefined,
-          }, item.clientId);
-          current.set(item.clientId, { ...item, status: 'synced', fileId, lastError: undefined });
-          completed += 1;
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'Photo upload failed.';
-          current.set(item.clientId, {
-            ...item,
-            status: 'failed',
-            attempts: (item.attempts ?? 0) + 1,
-            lastAttemptAt: Date.now(),
-            lastError: message,
-          });
-          errors += 1;
-        }
-      }
-
-      const jsonWork = work.filter((item) =>
-        item.collection !== 'photos' && item.collection !== 'sites'
-      );
-      const blockedProofActions = new Set(
-        [...current.values()]
-          .filter((photo) => photo.collection === 'photos' && photo.status !== 'synced')
-          .map((photo) => {
-            const scope = typeof photo.payload.siteId === 'string'
-              ? `site:${photo.payload.siteId}`
-              : typeof photo.payload.unitId === 'string' ? photo.payload.unitId : '';
-            return `${photo.appId}::${scope}`;
-          })
-      );
-      const sendable = jsonWork.filter((item) => !(
-        item.collection === 'fieldActions'
-        && item.payload.action === 'evidenceComplete'
-        && blockedProofActions.has(`${item.appId}::${(
-          typeof item.payload.siteId === 'string'
-            ? `site:${item.payload.siteId}`
-            : typeof item.payload.unitId === 'string' ? item.payload.unitId : ''
-        )}`)
-      ));
-
-      for (let offset = 0; offset < sendable.length; offset += 200) {
-        const batch = sendable.slice(offset, offset + 200);
-        try {
-          const { data } = await sendWithPerItemFallback(batch);
-          const results = data.data.results as Array<{ clientId: string; status: string; message?: string }>;
-          const resultById = new Map(results.map((result) => [result.clientId, result]));
-
-          for (const item of batch) {
-            const result = resultById.get(item.clientId);
-            if (result?.status === 'synced' || result?.status === 'duplicate') {
-              current.set(item.clientId, { ...item, status: 'synced', lastError: undefined });
-              completed += 1;
-              if (item.collection === 'boundaryWalks') {
-                const draftKey = boundaryDraftKey(item.appId, item.payload?.unitId, item.payload?.siteId);
-                const draft = get().boundaryDrafts[draftKey];
-                if (boundaryDraftMatchesQueuedWalk(draft, item.payload)) {
-                  get().clearBoundaryDraft(draftKey);
-                }
-              }
-            } else {
-              const isConflict = result?.status === 'conflict';
-              current.set(item.clientId, {
-                ...item,
-                status: 'failed',
-                attempts: (item.attempts ?? 0) + 1,
-                lastAttemptAt: Date.now(),
-                lastError: result?.message ?? 'The server did not confirm this item.',
-              });
-              if (isConflict) conflicts += 1;
-              else errors += 1;
-            }
-          }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'Sync request failed.';
-          for (const item of batch) {
-            current.set(item.clientId, {
-              ...item,
-              status: 'failed',
-              attempts: (item.attempts ?? 0) + 1,
-              lastAttemptAt: Date.now(),
-              lastError: message,
-            });
-            errors += 1;
-          }
-        }
-      }
-
-      const blocked = new Set(sendable.map((item) => item.clientId));
-      for (const item of jsonWork) {
-        if (!blocked.has(item.clientId)) {
-          current.set(item.clientId, {
-            ...item,
-            status: 'failed',
-            lastError: 'Upload the required local evidence before submitting this step.',
-          });
-        }
-      }
-
-      const updated = [...current.values()]
-        .sort((a, b) => a.createdAt - b.createdAt)
-        .slice(-500);
-      saveQueue(updated);
-      set({ queue: updated });
-      return { synced: completed, conflicts, errors };
+      await sendAll(closing.filter((item) => !missingPhotos.has(subjectOf(item))), owner, round);
     } catch (error) {
-      console.error('Offline sync could not complete.', error);
-      return { synced: 0, conflicts: 0, errors: work.length };
+      if (!(error instanceof RoundStopped)) console.error('Offline sync could not complete.', error);
+      round.interrupted = true;
     } finally {
+      dropOldSent();
       set({ isSyncing: false });
     }
+    round.farms = [...new Set(round.farms)];
+    return round;
   },
 
   markSyncCompleted: () => {
@@ -602,11 +372,226 @@ export const useOfflineStore = create<OfflineState>((set, get) => ({
 
   clearQueue: () => {
     const owner = signedInCoordinator();
-    const synced = get().queue.filter((item) => item.status === 'synced' || !belongsTo(item, owner));
-    saveQueue(synced);
-    set({ queue: synced });
+    const kept = get().queue.filter((item) => item.status === 'synced' || !belongsTo(item, owner));
+    saveQueue(kept);
+    set({ queue: kept });
   },
 }));
+
+/** The network, the server or the sign-in gave out. What is left has not been refused, only not sent. */
+class RoundStopped extends Error {}
+
+function statusOf(error: unknown): number | undefined {
+  return (error as { response?: { status?: number } })?.response?.status;
+}
+
+/** Whether the server refused this one thing, rather than not being there to ask. */
+function isRefusal(error: unknown): boolean {
+  const status = statusOf(error);
+  return status !== undefined && status >= 400 && status < 500 && ![401, 408, 429].includes(status);
+}
+
+/**
+ * Records what happened to one item, on the queue as it is NOW.
+ *
+ * The queue used to be copied when a round began and put back when it ended.
+ * A round carrying photos takes minutes, and anything the coordinator saved
+ * in those minutes was wiped by the copy. It also recorded nothing until the
+ * end, so an app closed midway had forgotten what it had already sent.
+ */
+function settle(clientId: string, change: Partial<OfflineQueueItem>): void {
+  const queue = useOfflineStore.getState().queue.map((item) => (item.clientId === clientId ? { ...item, ...change } : item));
+  saveQueue(queue);
+  useOfflineStore.setState({ queue });
+}
+
+function sent(item: OfflineQueueItem, round: SyncRound): void {
+  settle(item.clientId, { status: 'synced', syncedAt: Date.now(), lastError: undefined });
+  round.synced += 1;
+  round.farms.push(item.appId);
+
+  if (item.collection === 'boundaryWalks') {
+    const draftKey = boundaryDraftKey(item.appId, item.payload?.unitId, item.payload?.siteId);
+    const { boundaryDrafts, clearBoundaryDraft } = useOfflineStore.getState();
+    if (boundaryDraftMatchesQueuedWalk(boundaryDrafts[draftKey], item.payload)) clearBoundaryDraft(draftKey);
+  }
+}
+
+function notSent(item: OfflineQueueItem, message: string, round: SyncRound, conflict = false): void {
+  settle(item.clientId, {
+    status: 'failed',
+    attempts: (item.attempts ?? 0) + 1,
+    lastAttemptAt: Date.now(),
+    lastError: message,
+  });
+  if (conflict) round.conflicts += 1;
+  else round.errors += 1;
+}
+
+const KEPT_SENT = 100;
+
+/** Only what the server has confirmed is ever dropped to keep the list short. */
+function dropOldSent(): void {
+  const { queue } = useOfflineStore.getState();
+  const old = new Set(queue.filter((item) => item.status === 'synced')
+    .sort((a, b) => (b.syncedAt ?? 0) - (a.syncedAt ?? 0))
+    .slice(KEPT_SENT)
+    .map((item) => item.clientId));
+  if (old.size === 0) return;
+  const kept = queue.filter((item) => !old.has(item.clientId));
+  saveQueue(kept);
+  useOfflineStore.setState({ queue: kept });
+}
+
+const CLOSING_ORDER = ['evidenceComplete', 'certify', 'submit', 'approve'];
+const STEP_ORDER = ['identity', 'farmType', 'gps', 'walk', 'landOwnership', 'infrastructure', 'capacity'];
+
+function closesVerification(item: OfflineQueueItem): boolean {
+  return item.collection === 'fieldActions' && CLOSING_ORDER.includes(String(item.payload.action));
+}
+
+/**
+ * An emergency first, then what other work depends on, then each step after
+ * the one the server requires before it. A step redone on the phone moves to
+ * the end of the queue, so the order things were saved in is not enough.
+ */
+function sendingOrder(item: OfflineQueueItem): number {
+  if (item.collection === 'incidents') return 0;
+  if (item.collection === 'sites') return 1;
+  if (item.collection === 'units') return 2;
+  if (closesVerification(item)) {
+    /* Units, then sites, then the farm: a farm is approved once its units are. */
+    const scope = item.payload.unitId ? 0 : item.payload.siteId ? 1 : 2;
+    return 100 + CLOSING_ORDER.indexOf(String(item.payload.action)) * 3 + scope;
+  }
+  const step = item.collection === 'gpsCenters' ? 'gps'
+    : item.collection === 'boundaryWalks' ? 'walk'
+      : String(item.payload.action);
+  const position = STEP_ORDER.indexOf(step);
+  return position >= 0 ? 10 + position : 50;
+}
+
+function subjectOf(item: OfflineQueueItem): string {
+  return boundaryDraftKey(item.appId, item.payload.unitId, item.payload.siteId);
+}
+
+const MOST_ITEMS = 25;
+const MOST_CHARACTERS = 500_000;
+/** Halved when a batch does not get through, so a weak signal is offered less at a time. */
+let batchItems = MOST_ITEMS;
+
+function nextBatch(items: OfflineQueueItem[]): OfflineQueueItem[] {
+  const batch: OfflineQueueItem[] = [];
+  let size = 0;
+  for (const item of items.slice(0, batchItems)) {
+    size += JSON.stringify(item).length;
+    if (batch.length > 0 && size > MOST_CHARACTERS) break;
+    batch.push(item);
+  }
+  return batch;
+}
+
+async function sendAll(items: OfflineQueueItem[], owner: string, round: SyncRound): Promise<void> {
+  let left = items;
+  while (left.length > 0) {
+    const batch = nextBatch(left);
+    left = left.slice(batch.length);
+    await sendBatch(batch, owner, round);
+  }
+}
+
+async function sendBatch(batch: OfflineQueueItem[], owner: string, round: SyncRound): Promise<void> {
+  /* Sent under whoever is signed in now, which must still be who saved it. */
+  if (signedInCoordinator() !== owner) throw new RoundStopped();
+
+  let results: Map<string, { status: string; message?: string }>;
+  try {
+    const { data } = await syncApi.batch(batch);
+    results = new Map(data.data.results.map((result) => [result.clientId, result]));
+    batchItems = Math.min(MOST_ITEMS, batchItems * 2);
+  } catch (error) {
+    if (!isRefusal(error)) {
+      batchItems = Math.max(1, Math.floor(batch.length / 2));
+      /*
+        On its own and still no answer: it steps aside, so the next round
+        starts with something else. Not when there is simply no network or
+        no sign-in, which says nothing about the item.
+      */
+      const status = statusOf(error);
+      const timedOut = (error as { code?: string }).code === 'ECONNABORTED';
+      if (batch.length === 1 && (timedOut || (status !== undefined && status >= 500))) {
+        notSent(batch[0]!, getErrorMessage(error), round);
+      }
+      throw new RoundStopped();
+    }
+    /* Refused together: one at a time, so the one it will not take does not hold back the rest. */
+    if (batch.length > 1) {
+      for (const item of batch) await sendBatch([item], owner, round);
+      return;
+    }
+    notSent(batch[0]!, getErrorMessage(error, 'The server did not accept this.'), round);
+    return;
+  }
+
+  for (const item of batch) {
+    const result = results.get(item.clientId);
+    if (result?.status === 'synced' || result?.status === 'duplicate') sent(item, round);
+    else notSent(item, result?.message ?? 'The server did not confirm this item.', round, result?.status === 'conflict');
+  }
+}
+
+async function sendPhotos(photos: OfflineQueueItem[], owner: string, round: SyncRound): Promise<void> {
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+  const number = (value: unknown) => (typeof value === 'number' ? value : undefined);
+
+  for (const item of photos) {
+    if (signedInCoordinator() !== owner) throw new RoundStopped();
+    const { payload } = item;
+    const localUri = savedPhotoUri(String(payload.localUri));
+    let fileId = item.fileId;
+    try {
+      if (!fileId) {
+        if (!(await fileExists(localUri))) {
+          notSent(item, 'This photo is no longer on the phone. Take it again.', round);
+          continue;
+        }
+        fileId = await uploadCapturedFile({
+          localUri,
+          filename: String(payload.filename),
+          mimeType: String(payload.mimeType),
+          clientId: item.clientId,
+        });
+        settle(item.clientId, { fileId });
+      }
+      await uploadsApi.confirmPhoto(item.appId, {
+        relatedTo: String(payload.relatedTo),
+        slotKey: text(payload.slotKey),
+        fileId,
+        capturedAt: String(payload.capturedAt),
+        gpsTagLat: number(payload.gpsTagLat),
+        gpsTagLng: number(payload.gpsTagLng),
+        unitId: text(payload.unitId),
+        siteId: text(payload.siteId),
+      }, item.clientId);
+      sent(item, round);
+    } catch (error) {
+      if (isRefusal(error)) {
+        /* Whatever was wrong may be with the stored file, so the next try sends it afresh. */
+        settle(item.clientId, { fileId: undefined });
+        notSent(item, getErrorMessage(error, 'The photo was not accepted.'), round);
+        continue;
+      }
+      /*
+        A photo that keeps breaking the connection steps aside for the
+        others. A sign-in that ran out says nothing about the photo.
+      */
+      const status = statusOf(error);
+      if (status === undefined) notSent(item, 'The connection dropped while this photo was sending.', round);
+      else if (status >= 500) notSent(item, getErrorMessage(error), round);
+      throw new RoundStopped();
+    }
+  }
+}
 
 /**
  * The queue as the signed-in coordinator should see it: their own work, and

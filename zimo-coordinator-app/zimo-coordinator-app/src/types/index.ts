@@ -218,6 +218,29 @@ export interface FarmProfile {
   };
 }
 
+// ─── Offline ──────────────────────────────────────────────────────────────────
+/** One farm, complete, from `GET /farms/:appId/offline`. */
+export interface FarmForOffline {
+  profile: FarmProfile;
+  sites: SiteListResponse;
+  units: Array<{ siteId: string } & Omit<UnitListResponse, 'summary'> & { summary: Partial<UnitListResponse['summary']> }>;
+  visits: PaginatedResponse<FarmVisit>;
+  /** Every evidence photo on the farm, whichever site or unit it was taken for. */
+  evidence: UploadedPhoto[];
+  /** The farm itself, then each site, then each unit. Null where nobody has started. */
+  progress: Array<{
+    siteId: string | null;
+    unitId: string | null;
+    verification: VerificationRecord | null;
+    boundary: BoundaryRecord | null;
+  }>;
+}
+
+export interface SyncAnswer {
+  summary: { synced: number; conflicts: number; errors: number; duplicates: number };
+  results: Array<{ clientId: string; status: string; message?: string }>;
+}
+
 // ─── Timeline ─────────────────────────────────────────────────────────────────
 export interface TimelineEvent {
   _id: string;
@@ -233,6 +256,8 @@ export interface UploadedPhoto {
   /** The stored file. Shown through useStoredFileSource, not `url`, which needs a sign-in. */
   fileId?: string;
   appId?: string;
+  unitId?: string | null;
+  siteId?: string | null;
   relatedTo: string;
   slotKey: string | null;
   url: string;
@@ -499,7 +524,10 @@ export interface OfflineQueueItem {
   status?: 'pending' | 'synced' | 'failed';
   lastAttemptAt?: number;
   lastError?: string;
+  /** Set once the photo itself is stored, so a retry does not send it again. */
   fileId?: string;
+  /** When the server confirmed it. Anything read from the server after this includes it. */
+  syncedAt?: number;
   /**
    * Failed server attempts. Absent on items queued before this existed.
    *

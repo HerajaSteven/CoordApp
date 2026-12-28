@@ -39,7 +39,7 @@ export default function MonitorScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
-  const { data: farmsData, isLoading: farmsLoading, isError: farmsError, refetch, isRefetching } = useQuery({
+  const { data: farmsData, isLoading: farmsLoading, refetch, isRefetching } = useQuery({
     queryKey: ['farms'],
     queryFn: () => farmsApi.allPages({ limit: 100 }),
     select: (res) => res.data.data,
@@ -58,7 +58,7 @@ export default function MonitorScreen() {
   const alerts = [...flagged, ...unvisited].slice(0, 10);
 
   if (farmsLoading) return <LoadingSpinner />;
-  if (farmsError && !farmsData) {
+  if (!farmsData) {
     return (
       <ErrorMessage
         message="No saved farm list is available on this device. Connect once to download assigned farms for offline use."

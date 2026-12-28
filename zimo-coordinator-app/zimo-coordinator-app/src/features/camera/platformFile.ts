@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { ImageSourcePropType } from 'react-native';
+import * as FileSystem from 'expo-file-system';
+import * as Network from 'expo-network';
 import { api, API_BASE_URL, tokenStorage } from '@/services/api/client';
+import type { UploadedPhoto } from '@/types';
 
 /*
   This app used to post photos to Cloudinary with a signature. Evidence
@@ -40,25 +43,85 @@ export function storedFileUrl(fileId: string, appId?: string): string {
   return `${API_BASE_URL}/uploads/file/${encodeURIComponent(fileId)}${appId ? `?appId=${encodeURIComponent(appId)}` : ''}`;
 }
 
+const photoCopy = (fileId: string) =>
+  FileSystem.cacheDirectory ? `${FileSystem.cacheDirectory}stored-${fileId.replace(/[^\w-]/g, '_')}` : null;
+
+const saving = new Map<string, Promise<string | null>>();
+
+/** Keeps a copy of a stored photo on the phone. Null if it could not be read. */
+function keepPhoto(fileId: string, appId?: string): Promise<string | null> {
+  const running = saving.get(fileId);
+  if (running) return running;
+
+  const work = (async () => {
+    const copy = photoCopy(fileId);
+    if (!copy) return null;
+    try {
+      if ((await FileSystem.getInfoAsync(copy)).exists) return copy;
+      const token = await tokenStorage.getAccess();
+      if (!token) return null;
+      /* Under another name until whole: a photo cut off halfway must not look saved. */
+      const result = await FileSystem.downloadAsync(storedFileUrl(fileId, appId), `${copy}.part`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (result.status !== 200) {
+        await FileSystem.deleteAsync(`${copy}.part`, { idempotent: true });
+        return null;
+      }
+      await FileSystem.moveAsync({ from: `${copy}.part`, to: copy });
+      return copy;
+    } catch {
+      return null;
+    }
+  })().finally(() => saving.delete(fileId));
+  saving.set(fileId, work);
+  return work;
+}
+
+const MOST_PHOTOS_AT_A_TIME = 300;
+
+/**
+ * Keeps the photos already taken on these farms. Only on wifi: they are the
+ * one large part of a farm, and a coordinator pays for their own data.
+ */
+export async function cacheStoredPhotos(photos: readonly UploadedPhoto[]): Promise<void> {
+  const wanted = new Map(photos.flatMap((photo) => (photo.fileId ? [[photo.fileId, photo.appId] as const] : [])));
+  for (const [fileId, appId] of [...wanted].slice(0, MOST_PHOTOS_AT_A_TIME)) {
+    try {
+      if ((await Network.getNetworkStateAsync()).type !== Network.NetworkStateType.WIFI) return;
+    } catch {
+      return;
+    }
+    await keepPhoto(fileId, appId);
+  }
+}
+
 /*
-  A stored photo, ready for <Image>. The address needs this coordinator's
-  sign-in, so the token is sent as a header. A plain link would be refused,
-  which is why photos that had uploaded still showed as blank squares.
+  A stored photo, ready for <Image>: the copy on this phone if there is one,
+  so it shows with no signal, and otherwise from the server, keeping a copy.
+  The address needs this coordinator's sign-in, sent as a header; a plain
+  link is refused.
 */
 export function useStoredFileSource(fileId: string | null | undefined, appId?: string): ImageSourcePropType | null {
-  const [token, setToken] = useState<string | null>(null);
+  const [source, setSource] = useState<ImageSourcePropType | null>(null);
 
   useEffect(() => {
     let alive = true;
-    void tokenStorage.getAccess().then((value) => {
-      if (alive) setToken(value);
+    setSource(null);
+    if (!fileId) return undefined;
+
+    void (async () => {
+      const copy = await keepPhoto(fileId, appId);
+      if (copy) return { uri: copy };
+      const token = await tokenStorage.getAccess();
+      return token ? { uri: storedFileUrl(fileId, appId), headers: { Authorization: `Bearer ${token}` } } : null;
+    })().then((found) => {
+      if (alive) setSource(found);
     });
     return () => {
       alive = false;
     };
-  }, [fileId]);
+  }, [fileId, appId]);
 
-  if (!fileId || !token) return null;
-
-  return { uri: storedFileUrl(fileId, appId), headers: { Authorization: `Bearer ${token}` } };
+  return source;
 }

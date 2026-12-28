@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { MMKV } from 'react-native-mmkv';
 import { z } from 'zod';
+import { savedPhotoUri } from '@/utils/localFiles';
 import type { CollectableBatch, CollectableFarm } from '@/types';
 
 export interface HarvestPhotoDraft {
@@ -59,7 +60,10 @@ function loadDrafts(): HarvestPickupDraft[] {
     const value: unknown = JSON.parse(raw);
     const result = z.array(draftSchema).safeParse(value);
     if (!result.success) throw result.error;
-    return result.data;
+    return result.data.map((draft) => ({
+      ...draft,
+      photos: draft.photos.map((photo) => ({ ...photo, localUri: savedPhotoUri(photo.localUri) })),
+    }));
   } catch (error) {
     console.error('Saved harvest drafts could not be read.', error);
     return [];

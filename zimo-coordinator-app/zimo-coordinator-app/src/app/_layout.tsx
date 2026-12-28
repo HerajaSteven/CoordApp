@@ -18,7 +18,7 @@ import { useNetworkSync } from '@/hooks/useNetworkSync';
 import { initSentry } from '@/config/sentry';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useRootScale } from '@/theme/rootScale';
-import { activateQueryCache } from '@/store/queryCache';
+import { SavedQueryCache, activateQueryCache } from '@/store/queryCache';
 
 initSentry();
 
@@ -26,9 +26,16 @@ initSentry();
    system typeface is worse than a moment more of splash. */
 void SplashScreen.preventAutoHideAsync();
 
+/*
+  What is saved is shown at once and checked against the server when it is
+  over a minute old and there is a network. It was never checked again, so a
+  farm changed in the office stayed as it was on the phone.
+*/
 const queryClient = new QueryClient({
+  queryCache: new SavedQueryCache(),
   defaultOptions: {
-    queries: { retry: 0, staleTime: Infinity, gcTime: Infinity },
+    queries: { retry: 0, staleTime: 60 * 1000, gcTime: 10 * 60 * 1000 },
+    mutations: { networkMode: 'always' },
   },
 });
 

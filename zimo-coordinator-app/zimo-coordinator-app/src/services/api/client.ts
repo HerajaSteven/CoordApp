@@ -63,6 +63,13 @@ export const tokenStorage = {
       SecureStore.setItemAsync(KEYS.REFRESH_TOKEN, refresh),
     ]);
   },
+  /** The sign-in only: the app still knows whose work it holds. */
+  clearTokens: async () => {
+    await Promise.allSettled([
+      SecureStore.deleteItemAsync(KEYS.ACCESS_TOKEN),
+      SecureStore.deleteItemAsync(KEYS.REFRESH_TOKEN),
+    ]);
+  },
   clear: async () => {
     const results = await Promise.allSettled([
       SecureStore.deleteItemAsync(KEYS.ACCESS_TOKEN),
@@ -76,14 +83,61 @@ export const tokenStorage = {
   },
 };
 
-let credentialsRejectedHandler: (() => void) | null = null;
+/**
+ * Why the server no longer takes this sign-in.
+ *
+ * `expired`: too old, or already replaced. The coordinator is still the
+ * coordinator, so the app stays open and only asks them to sign in again
+ * before sending. `refused`: the account was suspended.
+ */
+export type SignInEnded = 'expired' | 'refused';
 
-export function onCredentialsRejected(handler: () => void): void {
-  credentialsRejectedHandler = handler;
+let signInEndedHandler: ((reason: SignInEnded) => void) | null = null;
+
+export function onSignInEnded(handler: (reason: SignInEnded) => void): void {
+  signInEndedHandler = handler;
 }
 
-function notifyCredentialsRejected(): void {
-  credentialsRejectedHandler?.();
+let refreshing: Promise<string> | null = null;
+
+/**
+ * A new access token. Everybody who needs one at the same moment shares the
+ * request: each refresh token works once, so two requests with the same one
+ * signed the coordinator out.
+ */
+export function refreshSession(): Promise<string> {
+  refreshing ??= exchangeRefreshToken().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+async function exchangeRefreshToken(): Promise<string> {
+  const presented = await tokenStorage.getRefresh();
+  if (!presented) {
+    signInEndedHandler?.('expired');
+    throw new Error('There is no saved sign-in to renew.');
+  }
+
+  try {
+    const { data } = await axios.post(`${API_BASE_URL}/auth/refresh`, { refreshToken: presented }, { timeout: 30000 });
+    const tokens = extractAuthPayload(data);
+    /* Signed out, or in as somebody else, while this was on its way. */
+    if ((await tokenStorage.getRefresh()) !== presented) throw new Error('The sign-in changed while it was being renewed.');
+    await tokenStorage.setTokens(tokens.accessToken, tokens.refreshToken);
+    return tokens.accessToken;
+  } catch (error) {
+    const response = (error as AxiosError<{ error?: { code?: string } }>).response;
+    if ((await tokenStorage.getRefresh()) === presented) {
+      if (response?.status === 401) {
+        await tokenStorage.clearTokens();
+        signInEndedHandler?.('expired');
+      }
+      /* The service's own answer, not a hotel wifi page's. */
+      if (response?.status === 403 && response.data?.error?.code) signInEndedHandler?.('refused');
+    }
+    throw error;
+  }
 }
 
 export const api = axios.create({
@@ -181,61 +235,20 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   return config;
 });
 
-let isRefreshing = false;
-let refreshQueue: Array<{
-  resolve: (token: string) => void;
-  reject: (error: AxiosError) => void;
-}> = [];
-
 // Auto-refresh on 401
 api.interceptors.response.use(
   (res) => res,
   async (error: AxiosError) => {
     const original = error.config as RetryableRequestConfig | undefined;
-    if (error.response?.status === 401 && original && !original._retry) {
+    /* A refused password is an answer, not a sign-in to renew. */
+    if (error.response?.status === 401 && original && !original._retry && !original.url?.startsWith('/auth/')) {
       original._retry = true;
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          refreshQueue.push({
-            resolve: (token) => {
-            original.headers.Authorization = `Bearer ${token}`;
-            resolve(api(original));
-            },
-            reject,
-          });
-        });
-      }
-      isRefreshing = true;
       try {
-        const refreshToken = await tokenStorage.getRefresh();
-        if (!refreshToken) {
-          await tokenStorage.clear();
-          notifyCredentialsRejected();
-          return Promise.reject(error);
-        }
-        const { data } = await axios.post(`${API_BASE_URL}/auth/refresh`, { refreshToken });
-        const { accessToken: newAccess, refreshToken: newRefresh } = extractAuthPayload(data);
-        await tokenStorage.setTokens(newAccess, newRefresh);
-        refreshQueue.forEach((pending) => pending.resolve(newAccess));
-        refreshQueue = [];
-        original.headers.Authorization = `Bearer ${newAccess}`;
-        return api(original);
-      } catch (refreshError) {
-        const status = (refreshError as AxiosError).response?.status;
-        if (status === 401) {
-          try {
-            await tokenStorage.clear();
-          } catch (clearError) {
-            console.error('Rejected session credentials could not be fully cleared.', clearError);
-          }
-          notifyCredentialsRejected();
-        }
-        refreshQueue.forEach((pending) => pending.reject(error));
-        refreshQueue = [];
+        original.headers.Authorization = `Bearer ${await refreshSession()}`;
+      } catch {
         return Promise.reject(error);
-      } finally {
-        isRefreshing = false;
       }
+      return api(original);
     }
 
     if ((isRetriableNetworkError(error) || isRetriableServerError(error)) && shouldRetryRequest(original)) {

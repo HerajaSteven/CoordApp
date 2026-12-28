@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   ScrollView,
@@ -8,8 +8,7 @@ import {
 import { MagnifyingGlass, X } from 'phosphor-react-native';
 import { Text, TextInput } from '@/components/ui/typography';
 import { FlatList } from 'react-native';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import * as Network from 'expo-network';
+import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { farmsApi, clustersApi } from '@/services/api';
@@ -123,8 +122,6 @@ function ClusterCard({ cluster, onPress }: { cluster: ClusterFarm; onPress: () =
   );
 }
 
-const LIMIT = 20;
-
 type Category = 'farms' | 'clusters';
 
 const FARM_STATUSES = ['', 'reviewing', 'verified', 'submitted', 'flagged'];
@@ -145,7 +142,6 @@ const PICK_COPY: Record<Pick, string> = {
 export default function FarmsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ pick?: string }>();
   const pick: Pick | null = params.pick === 'inspection' || params.pick === 'incident' ? params.pick : null;
   const openFarm = (appId: string) => {
@@ -189,85 +185,15 @@ export default function FarmsScreen() {
     setDebouncedSearch('');
   };
 
-  const farmsQuery = useInfiniteQuery({
-    queryKey: ['farms', debouncedSearch, statusFilter],
-    queryFn: async ({ pageParam = 1 }) => {
-      const cached = queryClient.getQueryData<Awaited<ReturnType<typeof farmsApi.allPages>>>(['farms']);
-      const getCachedPage = () => {
-        if (!cached) return null;
-
-        const searchTerm = debouncedSearch.trim().toLowerCase();
-        const matchingFarms = cached.data.data.items.filter((farm) => {
-          if (statusFilter && farm.status !== statusFilter) return false;
-          if (!searchTerm) return true;
-          return [farm.farmName, farm.name, farm.appId]
-            .some((value) => value.toLowerCase().includes(searchTerm));
-        });
-        const total = matchingFarms.length;
-
-        return {
-          ...cached,
-          data: {
-            ...cached.data,
-            data: {
-              ...cached.data.data,
-              items: matchingFarms.slice((pageParam - 1) * LIMIT, pageParam * LIMIT),
-              total,
-              page: pageParam,
-              limit: LIMIT,
-              totalPages: Math.ceil(total / LIMIT),
-            },
-          },
-        };
-      };
-
-      let online = true;
-      try {
-        const network = await Network.getNetworkStateAsync();
-        online = Boolean(network.isConnected) && network.isInternetReachable !== false;
-      } catch {
-        // If connectivity cannot be determined, try the API before using cache.
-      }
-
-      if (!online) {
-        const cachedPage = getCachedPage();
-        if (cachedPage) return cachedPage;
-      }
-
-      try {
-        return await farmsApi.all({
-          search: debouncedSearch,
-          status: statusFilter || undefined,
-          page: pageParam,
-          limit: LIMIT,
-        });
-      } catch (error) {
-        const response =
-          typeof error === 'object'
-          && error !== null
-          && 'response' in error
-            ? error.response
-            : undefined;
-        const status =
-          typeof response === 'object'
-          && response !== null
-          && 'status' in response
-            ? response.status
-            : undefined;
-        const cachedPage = getCachedPage();
-        if ((!response || (typeof status === 'number' && status >= 500)) && cachedPage) {
-          console.warn('Using cached farms after the farm list could not be reached.', error);
-          return cachedPage;
-        }
-        throw error;
-      }
-    },
-    getNextPageParam: (last) => {
-      const d = last.data.data;
-      return d.page < d.totalPages ? d.page + 1 : undefined;
-    },
-    initialPageParam: 1,
-    select: (d) => ({ pages: d.pages, pageParams: d.pageParams }),
+  /*
+    The whole caseload, searched and filtered on the phone. Each search used
+    to be its own request, and offline it was answered from whichever page
+    that search had last been given.
+  */
+  const farmsQuery = useQuery({
+    queryKey: ['farms'],
+    queryFn: () => farmsApi.allPages({ limit: 100 }),
+    select: (res) => res.data.data.items,
     enabled: category === 'farms',
   });
 
@@ -278,7 +204,14 @@ export default function FarmsScreen() {
     enabled: category === 'clusters',
   });
 
-  const farms = farmsQuery.data?.pages.flatMap((p) => p.data.data.items) ?? [];
+  const farms = useMemo(() => {
+    const term = debouncedSearch.trim().toLowerCase();
+    return (farmsQuery.data ?? []).filter((farm) =>
+      (!statusFilter || farm.status === statusFilter)
+      && (!term || [farm.farmName, farm.name, farm.appId, farm.phone, farm.lga, farm.farmLocation]
+        .some((value) => value?.toLowerCase().includes(term)))
+    );
+  }, [farmsQuery.data, debouncedSearch, statusFilter]);
 
   const allClusters = clustersQuery.data?.clusters ?? [];
   const summary = clustersQuery.data?.summary;
@@ -405,7 +338,7 @@ export default function FarmsScreen() {
 
       {active.isLoading ? (
         <LoadingSpinner />
-      ) : active.isError && !active.data ? (
+      ) : !active.data ? (
         <ErrorMessage
           message={onFarms
             ? 'No saved farm list is available on this device. Connect once to download assigned farms for offline use.'
@@ -424,10 +357,6 @@ export default function FarmsScreen() {
               tintColor="#0D7A3D"
             />
           }
-          onEndReached={() =>
-            farmsQuery.hasNextPage && !farmsQuery.isFetchingNextPage && farmsQuery.fetchNextPage()
-          }
-          onEndReachedThreshold={0.4}
           renderItem={({ item }) => (
             <FarmListItem farm={item} onPress={() => openFarm(item.appId)} />
           )}
@@ -441,13 +370,6 @@ export default function FarmsScreen() {
                     : 'No farms assigned yet.'}
               </Text>
             </View>
-          }
-          ListFooterComponent={
-            farmsQuery.isFetchingNextPage ? (
-              <View className="py-4">
-                <LoadingSpinner size="small" />
-              </View>
-            ) : null
           }
         />
       ) : (
