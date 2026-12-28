@@ -379,6 +379,8 @@ export interface FarmUnit {
   primaryFocus: string | null;
   secondaryFocus: string | null;
   status: UnitStatus;
+  /** Why it is flagged. The farmer is shown it. */
+  flagReason?: string | null;
   notes: string | null;
   createdBy: string;
   createdAt: string;

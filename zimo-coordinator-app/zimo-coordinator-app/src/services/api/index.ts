@@ -351,7 +351,7 @@ export const unitsApi = {
     appId: string,
     siteId: string,
     unitId: string,
-    body: Partial<import('@/types').CreateUnitInput & { status: string }>
+    body: Partial<import('@/types').CreateUnitInput & { status: 'pending' | 'in_progress' | 'flagged'; flagReason: string }>
   ) => api.patch(`/farms/${appId}/sites/${siteId}/units/${unitId}`, body),
 };
 

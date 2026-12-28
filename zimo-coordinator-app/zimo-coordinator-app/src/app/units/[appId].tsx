@@ -74,9 +74,11 @@ const createUnitSchema = z.object({
 });
 type CreateUnitForm = z.infer<typeof createUnitSchema>;
 
-function UnitCard({ unit, onPress, syncStatus }: {
+function UnitCard({ unit, onPress, onFlag, syncStatus }: {
   unit: FarmUnit;
   onPress: () => void;
+  /** Absent on a unit that has not synced: there is nothing to flag yet. */
+  onFlag?: () => void;
   syncStatus?: 'pending' | 'failed';
 }) {
   const status = STATUS_CONFIG[unit.status] ?? STATUS_CONFIG.pending;
@@ -116,14 +118,80 @@ function UnitCard({ unit, onPress, syncStatus }: {
         )}
 
         {unit.notes && (
-          <Text className="text-xs text-text-3 mt-1.5" numberOfLines={2}>{unit.notes}</Text>
+          <Text className="text-xs text-text-3 mt-1.5">
+            {unit.createdBy === 'farmer' ? `Farmer's answers: ${unit.notes}` : unit.notes}
+          </Text>
         )}
 
-        <Text className="text-xs text-green-500 font-medium mt-2 text-right">
-          {unit.status === 'verified' ? '✓ Verified' : 'Tap to verify →'}
-        </Text>
+        {unit.status === 'flagged' && unit.flagReason && (
+          <Text className="text-xs mt-1.5" style={{ color: '#C62828' }}>{unit.flagReason}</Text>
+        )}
+
+        <View className="flex-row items-center justify-between mt-2">
+          {onFlag && unit.status !== 'verified' ? (
+            <TouchableOpacity accessibilityRole="button" onPress={onFlag} hitSlop={12}>
+              <Text className="text-xs font-medium" style={{ color: '#C62828' }}>
+                {unit.status === 'flagged' ? 'Change the reason' : 'Flag a problem'}
+              </Text>
+            </TouchableOpacity>
+          ) : <View />}
+          <Text className="text-xs text-green-500 font-medium">
+            {unit.status === 'verified' ? '✓ Verified' : 'Tap to verify →'}
+          </Text>
+        </View>
       </Card>
     </TouchableOpacity>
+  );
+}
+
+function FlagUnitModal({ appId, siteId, unit, onClose, onFlagged }: {
+  appId: string;
+  siteId: string;
+  unit: FarmUnit;
+  onClose: () => void;
+  onFlagged: () => void;
+}) {
+  const [reason, setReason] = useState(unit.flagReason ?? '');
+  const [loading, setLoading] = useState(false);
+  const insets = useSafeAreaInsets();
+
+  const submit = async () => {
+    setLoading(true);
+    try {
+      await unitsApi.update(appId, siteId, unit.unitId, { status: 'flagged', flagReason: reason.trim() });
+      onFlagged();
+    } catch (err) {
+      Alert.alert('Could not flag this unit', getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View className="flex-1 bg-bg">
+        <View className="flex-row items-center justify-between px-5 pb-4 bg-white border-b border-border" style={{ paddingTop: insets.top + 8 }}>
+          <Text className="text-lg font-bold text-text" accessibilityRole="header">Flag {unit.label}</Text>
+          <TouchableOpacity accessibilityRole="button" onPress={onClose}>
+            <Text className="text-green-500 font-medium">Cancel</Text>
+          </TouchableOpacity>
+        </View>
+        <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+          <Input
+            label="What is wrong?"
+            placeholder="e.g. The pond is dry"
+            value={reason}
+            onChangeText={setReason}
+            multiline
+            numberOfLines={4}
+            maxLength={2000}
+            textAlignVertical="top"
+          />
+          <Text className="text-xs text-text-3 mb-4">The farmer sees this and can correct the unit.</Text>
+          <Button label="Flag unit" onPress={submit} loading={loading} disabled={reason.trim().length < 3} fullWidth />
+        </ScrollView>
+      </View>
+    </Modal>
   );
 }
 
@@ -331,6 +399,7 @@ export default function UnitsScreen() {
   const router = useRouter();
   const qc = useQueryClient();
   const [showAddModal, setShowAddModal] = useState(false);
+  const [flagging, setFlagging] = useState<FarmUnit | null>(null);
   const queue = useOfflineStore((state) => state.queue);
 
   const { data, isLoading, refetch, isRefetching } = useQuery({
@@ -372,8 +441,9 @@ export default function UnitsScreen() {
   const summary = data?.summary;
   const isOfflineSite = offlineSiteClientId(siteId) !== null;
 
-  const handleUnitCreated = async () => {
+  const handleUnitsChanged = async () => {
     setShowAddModal(false);
+    setFlagging(null);
     await qc.invalidateQueries({ queryKey: ['units', appId, siteId] });
     await qc.invalidateQueries({ queryKey: ['sites', appId] });
     await qc.invalidateQueries({ queryKey: ['farm-profile', appId] });
@@ -428,6 +498,7 @@ export default function UnitsScreen() {
             <UnitCard
               key={unit.unitId}
               unit={unit}
+              onFlag={() => setFlagging(unit)}
               onPress={() =>
                 router.push({
                   pathname: '/verification/[appId]',
@@ -465,12 +536,23 @@ export default function UnitsScreen() {
         <Button label="＋ Add New Unit" onPress={() => setShowAddModal(true)} fullWidth size="lg" />
       </View>
 
+      {flagging && (
+        <FlagUnitModal
+          key={flagging.unitId}
+          appId={appId}
+          siteId={siteId}
+          unit={flagging}
+          onClose={() => setFlagging(null)}
+          onFlagged={handleUnitsChanged}
+        />
+      )}
+
       <AddUnitModal
         appId={appId}
         siteId={siteId}
         visible={showAddModal}
         onClose={() => setShowAddModal(false)}
-        onCreated={handleUnitCreated}
+        onCreated={handleUnitsChanged}
       />
     </View>
   );
